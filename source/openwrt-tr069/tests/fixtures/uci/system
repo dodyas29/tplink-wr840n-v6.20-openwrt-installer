@@ -1,0 +1,9 @@
+config system
+	option hostname 'OpenWrt-X2000T'
+	option timezone 'WIB-7'
+	option zonename 'Asia/Jakarta'
+
+config timeserver 'ntp'
+	option enabled '1'
+	list server '0.openwrt.pool.ntp.org'
+	list server '1.openwrt.pool.ntp.org'

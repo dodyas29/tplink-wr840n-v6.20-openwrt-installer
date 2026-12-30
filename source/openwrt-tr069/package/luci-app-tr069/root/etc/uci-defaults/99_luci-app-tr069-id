@@ -1,0 +1,8 @@
+#!/bin/sh
+# Make the Indonesian translation available to LuCI (English remains default).
+[ -f /etc/config/luci ] || exit 0
+if ! uci -q get luci.languages.id >/dev/null 2>&1; then
+	uci -q set luci.languages.id='Bahasa Indonesia'
+	uci -q commit luci
+fi
+exit 0

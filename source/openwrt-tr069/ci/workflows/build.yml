@@ -1,0 +1,109 @@
+name: build-ipk-bundles
+
+on:
+  workflow_dispatch:
+    inputs:
+      releases:
+        description: 'Space-separated release branches/versions (empty = latest 21.02, 22.03, 23.05, 24.10)'
+        required: false
+        default: ''
+      arch_filter:
+        description: 'Optional comma-separated arch substring filter (empty = all)'
+        required: false
+        default: ''
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  discover:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Discover official SDKs / architectures
+        id: gen
+        env:
+          RELS: ${{ github.event.inputs.releases }}
+          ARCH_FILTER: ${{ github.event.inputs.arch_filter }}
+        run: |
+          python3 scripts/discover-sdk.py $RELS > matrix.json
+          python3 - "$ARCH_FILTER" <<'PY'
+          import json, os, sys
+          f = [x for x in (sys.argv[1] if len(sys.argv) > 1 else '').split(',') if x]
+          m = json.load(open('matrix.json'))
+          if f:
+              m = [x for x in m if any(s in x['arch'] for s in f)]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write('matrix=' + json.dumps({'include': m}) + '\n')
+          print(f'{len(m)} SDK build jobs discovered')
+          PY
+
+  build-packages:
+    needs: discover
+    if: needs.discover.outputs.matrix != ''
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential gawk unzip file libncurses-dev zlib1g-dev xz-utils zstd python3 git
+      - name: Download and extract OpenWrt SDK
+        run: |
+          url="${{ matrix.sdk_url }}"
+          ext="${url##*.}"
+          curl -fsSL -o "sdk.tar.${ext}" "$url"
+          mkdir -p sdk
+          case "$ext" in
+            xz) tar -xJf "sdk.tar.${ext}" -C sdk --strip-components=1 ;;
+            zst) tar --zstd -xf "sdk.tar.${ext}" -C sdk --strip-components=1 ;;
+            gz) tar -xzf "sdk.tar.${ext}" -C sdk --strip-components=1 ;;
+          esac
+          rm -f "sdk.tar.${ext}"
+      - name: Build TR-069 packages
+        env:
+          RELEASE: ${{ matrix.release }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/build-in-sdk.sh sdk "$RELEASE" "$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipk-${{ matrix.release }}-${{ matrix.arch }}
+          path: dist/${{ matrix.release }}/${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  bundle:
+    needs: [discover, build-packages]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: ipk-*
+      - name: Assemble per-release bundles
+        run: |
+          mkdir -p bundles
+          python3 scripts/make-bundles-from-artifacts.sh artifacts bundles "$PWD"
+          ls -la bundles
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tr069-release-bundles
+          path: bundles/*
+          if-no-files-found: error
+      - name: Attach to GitHub release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in bundles/*.tar.gz; do
+            gh release upload "${{ github.event.release.tag_name }}" "$f" --clobber
+          done

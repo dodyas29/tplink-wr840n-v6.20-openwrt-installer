@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "firstboot $*" >> "${TEST_LOG:-/tmp/tr069-test.log}"
+exit 0

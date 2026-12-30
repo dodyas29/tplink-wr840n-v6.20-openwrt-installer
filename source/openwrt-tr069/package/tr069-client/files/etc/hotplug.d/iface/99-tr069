@@ -1,0 +1,11 @@
+#!/bin/sh
+# Trigger TR-069 value-change evaluation on interface changes.
+[ -x /usr/sbin/easycwmpd ] || exit 0
+case "$ACTION" in
+	ifup|ifupdate|ifdown) ;;
+	*) exit 0 ;;
+esac
+command -v ubus >/dev/null 2>&1 || exit 0
+ubus list tr069 >/dev/null 2>&1 || exit 0
+ubus call tr069 notify >/dev/null 2>&1 || true
+exit 0

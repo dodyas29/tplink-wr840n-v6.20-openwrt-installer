@@ -1,0 +1,13 @@
+{
+	"admin/services/tr069": {
+		"title": "TR-069 Client",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "tr069/status"
+		},
+		"depends": {
+			"uci": { "tr069": true }
+		}
+	}
+}

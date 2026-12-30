@@ -1,0 +1,1 @@
+e6dc53ad1aeef29882ceadee057b3268e2c6fec3c277b9811900a9e7e0815a92  openwrt-ramips-mt76x8-tplink_tl-wr840n-v6.2-squashfs-sysupgrade.bin

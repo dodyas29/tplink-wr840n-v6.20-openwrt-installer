@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stub ip command for host tests.
+case "$*" in
+	*"route show"*)
+		cat <<'EOF'
+default via 10.20.30.1 dev eth1 proto dhcp metric 10
+10.20.30.0/24 dev eth1 proto kernel scope link src 10.20.30.40 metric 10
+192.168.1.0/24 dev br-lan proto kernel scope link src 192.168.1.1
+EOF
+		;;
+	*"addr show"*)
+		case "$*" in
+			*eth1*) echo "    inet 10.20.30.40/24 brd 10.20.30.255 scope global eth1" ;;
+			*br-lan*) echo "    inet 192.168.1.1/24 brd 192.168.1.255 scope global br-lan" ;;
+		esac
+		;;
+esac
+exit 0

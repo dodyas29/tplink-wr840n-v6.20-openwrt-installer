@@ -1,0 +1,5 @@
+/dist/
+/bundles/
+*.tar.gz
+__pycache__/
+*.pyc

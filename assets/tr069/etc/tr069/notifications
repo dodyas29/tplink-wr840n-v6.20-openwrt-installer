@@ -1,0 +1,2 @@
+# TR-069 parameter notification attributes.
+# Format: <notification 0|1|2> <parameter path or object prefix>

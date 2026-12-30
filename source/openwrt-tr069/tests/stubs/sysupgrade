@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stub sysupgrade for host tests.
+LOG="${TEST_LOG:-/tmp/tr069-test.log}"
+echo "sysupgrade $*" >> "$LOG"
+case "$1" in
+	-T) exit "${STUB_SYSUPGRADE_CHECK_RC:-0}" ;;
+	-b)
+		printf 'dummy-config-backup\n' > "$2"
+		exit 0
+		;;
+	*)
+		if [ "${STUB_SYSUPGRADE_RUN_MARKER:-0}" = "1" ]; then
+			echo "Commencing upgrade. Closing all shell sessions."
+		fi
+		exit "${STUB_SYSUPGRADE_RUN_RC:-0}"
+		;;
+esac

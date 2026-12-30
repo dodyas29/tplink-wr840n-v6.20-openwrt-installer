@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Stub curl for host tests: simulates downloads/uploads per env vars."""
+import os, sys
+args = sys.argv[1:]
+log = os.environ.get("TEST_LOG", "/tmp/tr069-test.log")
+with open(log, "a") as f:
+    f.write("curl " + " ".join(args) + "\n")
+out = None
+fmt = None
+url = None
+for i, a in enumerate(args):
+    if a == "-o" and i + 1 < len(args):
+        out = args[i + 1]
+    if a == "-w" and i + 1 < len(args):
+        fmt = args[i + 1]
+    if a.startswith("http://") or a.startswith("https://"):
+        url = a
+mode = os.environ.get("STUB_CURL_MODE", "ok")
+if mode == "fail_connect":
+    sys.exit(7)
+if mode == "fail_http_404":
+    sys.stdout.write("404 0")
+    sys.exit(22)
+if mode == "fail_http_401":
+    sys.stdout.write("401 0")
+    sys.exit(22)
+content = os.environ.get("STUB_CURL_CONTENT", "firmware-content").encode()
+if out:
+    if mode == "empty":
+        content = b""
+    with open(out, "wb") as f:
+        f.write(content)
+size = len(content)
+if "-T" in args:
+    # upload
+    if fmt == "%{http_code}":
+        sys.stdout.write("200")
+    else:
+        sys.stdout.write(str(size))
+    sys.exit(0)
+if fmt:
+    if "%{http_code}" in fmt and "%{size_download}" in fmt:
+        sys.stdout.write(f"200 {size}")
+    elif "%{size_download}" in fmt:
+        sys.stdout.write(str(size))
+    elif "%{http_code}" in fmt:
+        sys.stdout.write("200")
+sys.exit(0)

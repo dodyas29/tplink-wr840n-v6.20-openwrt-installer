@@ -1,0 +1,34 @@
+{
+	"luci-app-tr069": {
+		"description": "Grant access to the TR-069 client LuCI application",
+		"read": {
+			"file": {
+				"/sbin/logread": [ "stat" ],
+				"/sbin/logread -e ^": [ "exec" ],
+				"/usr/sbin/logread": [ "stat" ],
+				"/usr/sbin/logread -e ^": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "stat" ],
+				"service": [ "list" ],
+				"tr069": [ "status" ]
+			},
+			"uci": [ "tr069" ]
+		},
+		"write": {
+			"cgi-io": [ "exec" ],
+			"file": {
+				"/sbin/logread": [ "stat" ],
+				"/sbin/logread -e ^": [ "exec" ],
+				"/usr/sbin/logread": [ "stat" ],
+				"/usr/sbin/logread -e ^": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "stat", "exec" ],
+				"system": [ "reboot" ],
+				"tr069": [ "inform", "notify", "command" ]
+			},
+			"uci": [ "tr069" ]
+		}
+	}
+}

@@ -1,0 +1,15 @@
+{
+  "wan_port": null,
+  "vlan_wan": null,
+  "vlan_tr069": null,
+  "vlan_hotspot": null,
+  "wifi_ssid": "Openwrt-Bakung",
+  "hotspot_ssid": "",
+  "acs_url": "",
+  "acs_username": "",
+  "acs_password": "",
+  "tr069_username": "easycwmp",
+  "tr069_password": "",
+  "stock_username": "admin",
+  "stock_password": ""
+}

@@ -1,0 +1,261 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-tr069 1.0.0\n"
+"Report-Msgid-Bugs-To: https://github.com/dodyas29/tplink-wr840n-v6.20-openwrt-installer/issues\n"
+"POT-Creation-Date: 2026-12-21 00:00+0000\n"
+"PO-Revision-Date: 2026-12-21 00:00+0000\n"
+"Last-Translator: OpenWrt TR-069 Maintainers\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "TR-069 Client"
+msgstr "TR-069 Client"
+
+msgid "TR-069 / CWMP Client"
+msgstr "TR-069 / CWMP Client"
+
+msgid "TR-069 (CWMP) client for remote management via GenieACS or any standard ACS. Disabled by default; configure the ACS URL and enable it to connect."
+msgstr "TR-069 (CWMP) client for remote management via GenieACS or any standard ACS. Disabled by default; configure the ACS URL and enable it to connect."
+
+msgid "TR-069 Status"
+msgstr "TR-069 Status"
+
+msgid "TR-069 Log"
+msgstr "TR-069 Log"
+
+msgid "Service status"
+msgstr "Service status"
+
+msgid "Configuration"
+msgstr "Configuration"
+
+msgid "ACS URL"
+msgstr "ACS URL"
+
+msgid "ACS credentials"
+msgstr "ACS credentials"
+
+msgid "Periodic Inform"
+msgstr "Periodic Inform"
+
+msgid "WAN interface"
+msgstr "WAN interface"
+
+msgid "Device identity"
+msgstr "Device identity"
+
+msgid "Firmware"
+msgstr "Firmware"
+
+msgid "Remote firmware upgrade"
+msgstr "Remote firmware upgrade"
+
+msgid "Running"
+msgstr "Running"
+
+msgid "Stopped"
+msgstr "Stopped"
+
+msgid "Enabled"
+msgstr "Enabled"
+
+msgid "Disabled"
+msgstr "Disabled"
+
+msgid "TR-069 is enabled but the ACS URL is empty."
+msgstr "TR-069 is enabled but the ACS URL is empty."
+
+msgid "Allowed (ACS may flash firmware)"
+msgstr "Allowed (ACS may flash firmware)"
+
+msgid "Disabled (recommended default)"
+msgstr "Disabled (recommended default)"
+
+msgid "Upgrade keeps configuration (sysupgrade without -n)"
+msgstr "Upgrade keeps configuration (sysupgrade without -n)"
+
+msgid "Upgrade wipes configuration (sysupgrade -n)"
+msgstr "Upgrade wipes configuration (sysupgrade -n)"
+
+msgid "Inform ACS now"
+msgstr "Inform ACS now"
+
+msgid "Refresh log"
+msgstr "Refresh log"
+
+msgid "Reboot"
+msgstr "Reboot"
+
+msgid "No TR-069 log entries yet."
+msgstr "No TR-069 log entries yet."
+
+msgid "Log refreshed"
+msgstr "Log refreshed"
+
+msgid "Connection request triggered; the device will contact the ACS shortly."
+msgstr "Connection request triggered; the device will contact the ACS shortly."
+
+msgid "Unable to trigger Inform"
+msgstr "Unable to trigger Inform"
+
+msgid "TR-069 service is not running"
+msgstr "TR-069 service is not running"
+
+msgid "Reboot the router now? Active connections will be interrupted."
+msgstr "Reboot the router now? Active connections will be interrupted."
+
+msgid "Cancel"
+msgstr "Cancel"
+
+msgid "Reboot the router now?"
+msgstr "Reboot the router now?"
+
+msgid "Rebooting…"
+msgstr "Rebooting…"
+
+msgid "Waiting for device..."
+msgstr "Waiting for device..."
+
+msgid "The reboot command failed with code"
+msgstr "The reboot command failed with code"
+
+msgid "Service"
+msgstr "Service"
+
+msgid "ACS"
+msgstr "ACS"
+
+msgid "General"
+msgstr "General"
+
+msgid "Connection Request"
+msgstr "Connection Request"
+
+msgid "Firmware Upgrade"
+msgstr "Firmware Upgrade"
+
+msgid "Enable TR-069 client"
+msgstr "Enable TR-069 client"
+
+msgid "Disabled by default. When enabled, the service connects to the configured ACS URL."
+msgstr "Disabled by default. When enabled, the service connects to the configured ACS URL."
+
+msgid "Logical network interface (e.g. wan) or netdev (e.g. eth1) used for the connection request URL and address change detection. \"auto\" selects the detected WAN."
+msgstr "Logical network interface (e.g. wan) or netdev (e.g. eth1) used for the connection request URL and address change detection. \"auto\" selects the detected WAN."
+
+msgid "Connection request port"
+msgstr "Connection request port"
+
+msgid "TCP port for the CWMP connection request HTTP server (default 7547)."
+msgstr "TCP port for the CWMP connection request HTTP server (default 7547)."
+
+msgid "Provisioning code"
+msgstr "Provisioning code"
+
+msgid "Optional provisioning code reported to the ACS."
+msgstr "Optional provisioning code reported to the ACS."
+
+msgid "Log level"
+msgstr "Log level"
+
+msgid "Verbosity of daemon logging to syslog."
+msgstr "Verbosity of daemon logging to syslog."
+
+msgid "Critical"
+msgstr "Critical"
+
+msgid "Warning"
+msgstr "Warning"
+
+msgid "Notice"
+msgstr "Notice"
+
+msgid "Info"
+msgstr "Info"
+
+msgid "Debug"
+msgstr "Debug"
+
+msgid "Connection request username"
+msgstr "Connection request username"
+
+msgid "Username the ACS must use for connection request authentication."
+msgstr "Username the ACS must use for connection request authentication."
+
+msgid "Connection request password"
+msgstr "Connection request password"
+
+msgid "Connection request authentication"
+msgstr "Connection request authentication"
+
+msgid "HTTP authentication scheme for connection requests."
+msgstr "HTTP authentication scheme for connection requests."
+
+msgid "Allow remote firmware upgrade from ACS"
+msgstr "Allow remote firmware upgrade from ACS"
+
+msgid "SECURITY NOTICE: disabled by default. When enabled, the ACS may send a Download RPC for a firmware image. Images are downloaded over HTTP/HTTPS, size/hash checked (if configured) and strictly validated with sysupgrade -T before flashing. The X2000T backend additionally verifies the container checksum/seal via x2000t-fwupd."
+msgstr "SECURITY NOTICE: disabled by default. When enabled, the ACS may send a Download RPC for a firmware image. Images are downloaded over HTTP/HTTPS, size/hash checked (if configured) and strictly validated with sysupgrade -T before flashing. The X2000T backend additionally verifies the container checksum/seal via x2000t-fwupd."
+
+msgid "Preserve configuration on firmware upgrade"
+msgstr "Preserve configuration on firmware upgrade"
+
+msgid "Recommended. Runs sysupgrade without -n so /etc/config and TR-069 state (including pending TransferComplete) survive. Unchecking runs sysupgrade -n and wipes the configuration."
+msgstr "Recommended. Runs sysupgrade without -n so /etc/config and TR-069 state (including pending TransferComplete) survive. Unchecking runs sysupgrade -n and wipes the configuration."
+
+msgid "Expected firmware SHA-256 (optional)"
+msgstr "Expected firmware SHA-256 (optional)"
+
+msgid "If set (64 hex characters), a downloaded firmware image must match this SHA-256 digest or the download is rejected."
+msgstr "If set (64 hex characters), a downloaded firmware image must match this SHA-256 digest or the download is rejected."
+
+msgid "Must be 64 hexadecimal characters"
+msgstr "Must be 64 hexadecimal characters"
+
+msgid "HTTP or HTTPS URL of the ACS, e.g. http://acs.example.com:7547/ or https://acs.example.com/"
+msgstr "HTTP or HTTPS URL of the ACS, e.g. http://acs.example.com:7547/ or https://acs.example.com/"
+
+msgid "URL must start with http:// or https://"
+msgstr "URL must start with http:// or https://"
+
+msgid "ACS username"
+msgstr "ACS username"
+
+msgid "ACS password"
+msgstr "ACS password"
+
+msgid "ParameterKey"
+msgstr "ParameterKey"
+
+msgid "Optional parameter key reported to the ACS in Inform messages."
+msgstr "Optional parameter key reported to the ACS in Inform messages."
+
+msgid "Send a periodic Inform to the ACS."
+msgstr "Send a periodic Inform to the ACS."
+
+msgid "Periodic Inform interval (seconds)"
+msgstr "Periodic Inform interval (seconds)"
+
+msgid "Seconds between periodic informs."
+msgstr "Seconds between periodic informs."
+
+msgid "Periodic Inform time"
+msgstr "Periodic Inform time"
+
+msgid "Optional UTC reference time for periodic informs (e.g. 2026-01-01T00:00:00Z). Leave empty to use the interval from service start."
+msgstr "Optional UTC reference time for periodic informs (e.g. 2026-01-01T00:00:00Z). Leave empty to use the interval from service start."
+
+msgid "Verify ACS TLS certificate"
+msgstr "Verify ACS TLS certificate"
+
+msgid "Verify the HTTPS certificate and hostname of the ACS. Keep enabled unless using a test ACS with a self-signed certificate."
+msgstr "Verify the HTTPS certificate and hostname of the ACS. Keep enabled unless using a test ACS with a self-signed certificate."
+
+msgid "CA certificate bundle"
+msgstr "CA certificate bundle"
+
+msgid "Path to the CA certificate bundle used for HTTPS ACS connections."
+msgstr "Path to the CA certificate bundle used for HTTPS ACS connections."

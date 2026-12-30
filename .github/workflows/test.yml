@@ -1,0 +1,28 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile
+        run: python3 -m py_compile wr840n_installer.py
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Version
+        run: ./wr840n-installer --version
+      - name: Dry-run public CLI
+        run: |
+          ./wr840n-installer --dry-run --non-interactive \
+            --wan-port wan \
+            --vlan-wan 201 --vlan-tr069 202 --vlan-hotspot 203 \
+            --hotspot-ssid Hotspot-Example \
+            --acs-url http://acs.example.test:7547 \
+            --config /tmp/wr840n-test-config.json

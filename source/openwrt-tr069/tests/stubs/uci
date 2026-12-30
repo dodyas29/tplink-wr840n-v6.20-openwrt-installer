@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Minimal UCI CLI emulator for host tests (show/get/batch, named+anonymous sections)."""
+import os, sys, shlex
+
+BASE = os.environ.get("UCI_FIXTURE_DIR", "/tmp/uci-fixtures")
+LOG = os.environ.get("UCI_STUB_LOG", "")
+
+def log(msg):
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(msg + "\n")
+
+def unquote(s):
+    s = s.strip()
+    if len(s) >= 2 and s[0] == "'" and s[-1] == "'":
+        s = s[1:-1]
+        return s.replace("'\\''", "'")
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        return s[1:-1]
+    return s
+
+def quote(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
+class Section:
+    def __init__(self, stype, name, anonymous_index=None):
+        self.type = stype
+        self.name = name  # None for anonymous
+        self.anon_index = anonymous_index
+        self.options = []  # list of [key, value]
+
+    def get(self, key, default=None):
+        for k, v in self.options:
+            if k == key:
+                return v
+        return default
+
+    def set(self, key, value, lst=False):
+        if lst:
+            self.options.append([key, value])
+            return
+        for i, (k, v) in enumerate(self.options):
+            if k == key:
+                self.options[i][1] = value
+                return
+        self.options.append([key, value])
+
+    def delete(self, key):
+        self.options = [[k, v] for k, v in self.options if k != key]
+
+    def show_id(self):
+        if self.name:
+            return self.name
+        return f"@{self.type}[{self.anon_index}]"
+
+class Package:
+    def __init__(self, name, path):
+        self.name = name
+        self.path = path
+        self.sections = []
+        self.load()
+
+    def load(self):
+        if not os.path.exists(self.path):
+            return
+        cur = None
+        anon = {}
+        with open(self.path) as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                toks = shlex.split(line, comments=True)
+                if not toks:
+                    continue
+                if toks[0] == "config":
+                    stype = toks[1]
+                    name = toks[2] if len(toks) > 2 else None
+                    idx = None
+                    if name is None:
+                        idx = anon.get(stype, 0)
+                        anon[stype] = idx + 1
+                    cur = Section(stype, name, idx)
+                    self.sections.append(cur)
+                elif toks[0] == "option" and cur is not None:
+                    cur.set(toks[1], toks[2] if len(toks) > 2 else "", False)
+                elif toks[0] == "list" and cur is not None:
+                    cur.set(toks[1], toks[2] if len(toks) > 2 else "", True)
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w") as f:
+            for s in self.sections:
+                if s.name:
+                    f.write(f"config {s.type} {quote(s.name)}\n")
+                else:
+                    f.write(f"config {s.type}\n")
+                for k, v in s.options:
+                    f.write(f"\toption {k} {quote(v)}\n")
+
+    def find_section(self, ident):
+        # handle @type[idx]
+        if ident.startswith("@") and "[" in ident and ident.endswith("]"):
+            typ = ident[1:ident.index("[")]
+            try:
+                idx = int(ident[ident.index("[") + 1:-1])
+            except ValueError:
+                return None
+            for s in self.sections:
+                if s.type == typ and s.name is None and s.anon_index == idx:
+                    return s
+            return None
+        for s in self.sections:
+            if s.name == ident:
+                return s
+        return None
+
+    def show(self, out):
+        for s in self.sections:
+            sid = s.show_id()
+            out.write(f"{self.name}.{sid}={s.type}\n")
+            for k, v in s.options:
+                out.write(f"{self.name}.{sid}.{k}={quote(v)}\n")
+
+def load_pkg(name):
+    return Package(name, os.path.join(BASE, name))
+
+def cmd_show(args, out):
+    if not args:
+        for fn in sorted(os.listdir(BASE)):
+            p = os.path.join(BASE, fn)
+            if os.path.isfile(p) and not fn.startswith("."):
+                Package(fn, p).show(out)
+        return 0
+    for name in args:
+        load_pkg(name).show(out)
+    return 0
+
+def activate_section(pkgs, pkg, sid, stype):
+    p = pkgs.get(pkg)
+    if p is None:
+        p = load_pkg(pkg)
+        pkgs[pkg] = p
+    s = p.find_section(sid)
+    if s is None:
+        s = Section(stype, sid if not sid.startswith("@") else None,
+                    0 if sid.startswith("@") else None)
+        p.sections.append(s)
+    return s, p
+
+def cmd_batch(inp):
+    pkgs = {}
+    dirty = set()
+    for raw in inp:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        log(line)
+        try:
+            toks = shlex.split(line, posix=True)
+        except ValueError as e:
+            sys.stderr.write(f"uci stub: parse error: {e}\n")
+            return 1
+        if not toks:
+            continue
+        op = toks[0]
+        if op == "commit":
+            for pkg in toks[1:]:
+                p = pkgs.get(pkg)
+                if p is not None:
+                    p.save()
+            dirty.clear()
+            continue
+        if op in ("set", "add_list"):
+            arg = toks[1]
+            if "=" not in arg:
+                return 1
+            lhs, val = arg.split("=", 1)
+            parts = lhs.split(".")
+            if len(parts) == 2:
+                pkg, sec = parts
+                p = pkgs.get(pkg) or load_pkg(pkg)
+                pkgs[pkg] = p
+                s = p.find_section(sec)
+                if s is None:
+                    s = Section(val, sec)
+                    p.sections.append(s)
+                else:
+                    s.type = val
+                continue
+            if len(parts) < 3:
+                return 1
+            pkg, sec = parts[0], parts[1]
+            opt = ".".join(parts[2:])
+            p = pkgs.get(pkg)
+            if p is None:
+                p = load_pkg(pkg)
+                pkgs[pkg] = p
+            s = p.find_section(sec)
+            if s is None:
+                # allow set pkg.sec.opt=val only on existing section
+                sys.stderr.write(f"uci stub: no section {pkg}.{sec}\n")
+                return 1
+            s.set(opt, val, lst=(op == "add_list"))
+            dirty.add(pkg)
+        elif op == "delete":
+            arg = toks[1]
+            parts = arg.split(".")
+            if len(parts) < 2:
+                return 1
+            pkg = parts[0]
+            p = pkgs.get(pkg)
+            if p is None:
+                p = load_pkg(pkg)
+                pkgs[pkg] = p
+            if len(parts) == 2:
+                s = p.find_section(parts[1])
+                if s is not None:
+                    p.sections.remove(s)
+                dirty.add(pkg)
+            else:
+                s = p.find_section(parts[1])
+                if s is not None:
+                    s.delete(".".join(parts[2:]))
+                dirty.add(pkg)
+        elif op == "rename":
+            pkg, sec, newname = toks[1].split(".")
+            p = pkgs.get(pkg) or load_pkg(pkg)
+            pkgs[pkg] = p
+            s = p.find_section(sec)
+            if s:
+                s.name = newname
+                dirty.add(pkg)
+        elif op == "revert":
+            pass
+        else:
+            sys.stderr.write(f"uci stub: unsupported command {op}\n")
+            return 1
+    # implicit no commit: do not save
+    return 0
+
+def main():
+    args = sys.argv[1:]
+    quiet = False
+    while args and args[0].startswith("-"):
+        if args[0] == "-q":
+            quiet = True
+            args.pop(0)
+        else:
+            args.pop(0)
+    if not args:
+        return 1
+    cmd = args[0]
+    rest = args[1:]
+    if cmd == "show":
+        return cmd_show(rest, sys.stdout)
+    if cmd == "batch":
+        return cmd_batch(sys.stdin)
+    if cmd == "get":
+        if not rest:
+            return 1
+        parts = rest[0].split(".")
+        p = load_pkg(parts[0])
+        s = p.find_section(parts[1]) if len(parts) > 1 else None
+        if s is None:
+            return 1
+        if len(parts) == 2:
+            print(s.type)
+            return 0
+        v = s.get(".".join(parts[2:]))
+        if v is None:
+            return 1
+        print(v)
+        return 0
+    if cmd in ("set", "delete", "add_list"):
+        return cmd_batch([" ".join([cmd] + rest)])
+    if cmd == "commit":
+        return 0
+    return 1
+
+if __name__ == "__main__":
+    sys.exit(main())

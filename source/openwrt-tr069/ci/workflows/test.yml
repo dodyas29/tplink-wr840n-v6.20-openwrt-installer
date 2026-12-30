@@ -1,0 +1,34 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y busybox python3 nodejs
+      - name: Syntax checks
+        run: |
+          for f in package/tr069-datamodel/files/usr/sbin/easycwmp \
+                   package/tr069-datamodel/files/usr/share/tr069/*.sh \
+                   package/tr069-client/files/etc/init.d/tr069 \
+                   package/tr069-client/files/etc/hotplug.d/iface/99-tr069 \
+                   scripts/install-tr069.sh scripts/make-bundle.sh tools/build-lmo.sh; do
+            sh -n "$f"
+          done
+          python3 - <<'PY'
+          import json,glob
+          for f in glob.glob('package/luci-app-tr069/root/usr/share/**/*.json', recursive=True):
+              json.load(open(f))
+          PY
+      - name: LuCI JS syntax
+        run: node --check package/luci-app-tr069/htdocs/luci-static/resources/view/tr069/status.js
+      - name: Run data-model tests
+        run: python3 tests/test_dm.py

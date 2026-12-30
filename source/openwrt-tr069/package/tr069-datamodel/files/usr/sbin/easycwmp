@@ -1,0 +1,95 @@
+#!/bin/sh
+# External JSON protocol handler for easycwmpd (TR-069 data model bridge).
+
+TR069_SHARE_DIR="${TR069_SHARE_DIR:-/usr/share/tr069}"
+. "$TR069_SHARE_DIR/defaults"
+. "${TR069_JSHN:-/usr/share/libubox/jshn.sh}"
+. "$TR069_SHARE_DIR/lib.sh"
+. "$TR069_SHARE_DIR/tree.sh"
+. "$TR069_SHARE_DIR/get.sh"
+. "$TR069_SHARE_DIR/set.sh"
+. "$TR069_SHARE_DIR/diagnostics.sh"
+. "$TR069_SHARE_DIR/datamodel.sh"
+
+dm_setup_dirs
+trap 'dm_cleanup' EXIT
+trap 'dm_cleanup; exit 0' HUP INT TERM
+
+run_json_loop() {
+	json_load "$1"
+	json_get_var command command
+	case "$command" in
+		end)
+			printf '%s\n' "$TR069_PROMPT"
+			;;
+		exit)
+			exit 0
+			;;
+		inform)
+			json_get_var class class
+			[ -n "$class" ] || class="parameter"
+			handle_inform "$class"
+			;;
+		get)
+			json_get_var class class
+			json_get_var parameter parameter
+			json_get_var argument argument
+			handle_get "$class" "$parameter" "$argument"
+			;;
+		set)
+			json_get_var class class
+			json_get_var parameter parameter
+			json_get_var argument argument
+			handle_set "$class" "$parameter" "$argument"
+			;;
+		add)
+			json_get_var parameter parameter
+			handle_add "$parameter"
+			;;
+		delete)
+			json_get_var parameter parameter
+			handle_delete "$parameter"
+			;;
+		apply)
+			json_get_var class class
+			json_get_var argument argument
+			handle_apply "$class" "$argument"
+			;;
+		download)
+			json_get_var url url
+			json_get_var file_type file_type
+			json_get_var file_size file_size
+			json_get_var user_name user_name
+			json_get_var password password
+			handle_download "$url" "$file_type" "$file_size" "$user_name" "$password"
+			;;
+		upload)
+			json_get_var url url
+			json_get_var file_type file_type
+			json_get_var user_name user_name
+			json_get_var password password
+			handle_upload "$url" "$file_type" "$user_name" "$password"
+			;;
+		reboot)
+			handle_reboot
+			;;
+		factory_reset)
+			handle_factory_reset
+			;;
+		update_value_change)
+			handle_update_value_change
+			;;
+		check_value_change)
+			handle_check_value_change
+			;;
+		*)
+			;;
+	esac
+}
+
+printf '%s\n' "$TR069_PROMPT"
+while IFS= read -r line; do
+	[ -n "$line" ] || continue
+	run_json_loop "$line"
+done
+exit 0

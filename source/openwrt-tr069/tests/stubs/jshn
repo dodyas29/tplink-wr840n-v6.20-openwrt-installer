@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Minimal host-side substitute for OpenWrt's jshn binary (emits jshn.sh calls).
+Supports -r <json-string> and -R <json-file>. Used only by the host test suite.
+"""
+import json, re, sys
+
+def sq(s):
+    return "'" + str(s).replace("'", "'\\''") + "'"
+
+def emit(value, key, out):
+    san = re.sub(r'[^A-Za-z0-9_]', '_', key)
+    if isinstance(value, dict):
+        out.append(f"json_add_object {sq(key)};")
+        for k, v in value.items():
+            emit(v, str(k), out)
+        out.append("json_close_object;")
+    elif isinstance(value, list):
+        out.append(f"json_add_array {sq(key)};")
+        for i, v in enumerate(value):
+            emit(v, str(i), out)
+        out.append("json_close_array;")
+    elif value is True:
+        out.append(f"json_add_boolean {sq(san)} 1;")
+    elif value is False:
+        out.append(f"json_add_boolean {sq(san)} 0;")
+    elif value is None:
+        out.append(f"json_add_null {sq(san)};")
+    elif isinstance(value, int):
+        out.append(f"json_add_int {sq(san)} {value};")
+    elif isinstance(value, float):
+        out.append(f"json_add_double {sq(san)} {value};")
+    else:
+        out.append(f"json_add_string {sq(san)} {sq(value)};")
+
+def main():
+    args = sys.argv[1:]
+    data = None
+    while args:
+        a = args.pop(0)
+        if a == '-r' and args:
+            data = json.loads(args.pop(0))
+            break
+        if a == '-R' and args:
+            data = json.load(open(args.pop(0)))
+            break
+    if data is None:
+        sys.exit(1)
+    out = ["json_init;"]
+    if isinstance(data, dict):
+        for k, v in data.items():
+            emit(v, str(k), out)
+    else:
+        emit(data, '', out)
+    sys.stdout.write("\n".join(out) + "\n")
+
+if __name__ == '__main__':
+    main()

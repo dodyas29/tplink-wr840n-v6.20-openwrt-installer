@@ -1,0 +1,261 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-app-tr069 1.0.0\n"
+"Report-Msgid-Bugs-To: https://github.com/dodyas29/tplink-wr840n-v6.20-openwrt-installer/issues\n"
+"POT-Creation-Date: 2026-12-21 00:00+0000\n"
+"PO-Revision-Date: 2026-12-21 00:00+0000\n"
+"Last-Translator: OpenWrt TR-069 Maintainers\n"
+"Language: id\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "TR-069 Client"
+msgstr "Klien TR-069"
+
+msgid "TR-069 / CWMP Client"
+msgstr "Klien TR-069 / CWMP"
+
+msgid "TR-069 (CWMP) client for remote management via GenieACS or any standard ACS. Disabled by default; configure the ACS URL and enable it to connect."
+msgstr "Klien TR-069 (CWMP) untuk manajemen jarak jauh melalui GenieACS atau ACS standar apa pun. Nonaktif secara bawaan; isi URL ACS lalu aktifkan untuk terhubung."
+
+msgid "TR-069 Status"
+msgstr "Status TR-069"
+
+msgid "TR-069 Log"
+msgstr "Log TR-069"
+
+msgid "Service status"
+msgstr "Status layanan"
+
+msgid "Configuration"
+msgstr "Konfigurasi"
+
+msgid "ACS URL"
+msgstr "URL ACS"
+
+msgid "ACS credentials"
+msgstr "Kredensial ACS"
+
+msgid "Periodic Inform"
+msgstr "Inform Berkala"
+
+msgid "WAN interface"
+msgstr "Antarmuka WAN"
+
+msgid "Device identity"
+msgstr "Identitas perangkat"
+
+msgid "Firmware"
+msgstr "Firmware"
+
+msgid "Remote firmware upgrade"
+msgstr "Pembaruan firmware jarak jauh"
+
+msgid "Running"
+msgstr "Berjalan"
+
+msgid "Stopped"
+msgstr "Berhenti"
+
+msgid "Enabled"
+msgstr "Aktif"
+
+msgid "Disabled"
+msgstr "Nonaktif"
+
+msgid "TR-069 is enabled but the ACS URL is empty."
+msgstr "TR-069 aktif tetapi URL ACS masih kosong."
+
+msgid "Allowed (ACS may flash firmware)"
+msgstr "Diizinkan (ACS dapat menulis firmware)"
+
+msgid "Disabled (recommended default)"
+msgstr "Nonaktif (disarankan, bawaan)"
+
+msgid "Upgrade keeps configuration (sysupgrade without -n)"
+msgstr "Pembaruan mempertahankan konfigurasi (sysupgrade tanpa -n)"
+
+msgid "Upgrade wipes configuration (sysupgrade -n)"
+msgstr "Pembaruan menghapus konfigurasi (sysupgrade -n)"
+
+msgid "Inform ACS now"
+msgstr "Kirim Inform ke ACS sekarang"
+
+msgid "Refresh log"
+msgstr "Muat ulang log"
+
+msgid "Reboot"
+msgstr "Reboot"
+
+msgid "No TR-069 log entries yet."
+msgstr "Belum ada entri log TR-069."
+
+msgid "Log refreshed"
+msgstr "Log dimuat ulang"
+
+msgid "Connection request triggered; the device will contact the ACS shortly."
+msgstr "Permintaan koneksi dipicu; perangkat akan menghubungi ACS sebentar lagi."
+
+msgid "Unable to trigger Inform"
+msgstr "Tidak dapat memicu Inform"
+
+msgid "TR-069 service is not running"
+msgstr "Layanan TR-069 tidak berjalan"
+
+msgid "Reboot the router now? Active connections will be interrupted."
+msgstr "Reboot router sekarang? Koneksi yang sedang aktif akan terputus."
+
+msgid "Cancel"
+msgstr "Batal"
+
+msgid "Reboot the router now?"
+msgstr "Reboot router sekarang?"
+
+msgid "Rebooting…"
+msgstr "Sedang reboot…"
+
+msgid "Waiting for device..."
+msgstr "Menunggu perangkat..."
+
+msgid "The reboot command failed with code"
+msgstr "Perintah reboot gagal dengan kode"
+
+msgid "Service"
+msgstr "Layanan"
+
+msgid "ACS"
+msgstr "ACS"
+
+msgid "General"
+msgstr "Umum"
+
+msgid "Connection Request"
+msgstr "Permintaan Koneksi"
+
+msgid "Firmware Upgrade"
+msgstr "Pembaruan Firmware"
+
+msgid "Enable TR-069 client"
+msgstr "Aktifkan klien TR-069"
+
+msgid "Disabled by default. When enabled, the service connects to the configured ACS URL."
+msgstr "Nonaktif secara bawaan. Jika diaktifkan, layanan akan terhubung ke URL ACS yang dikonfigurasi."
+
+msgid "Logical network interface (e.g. wan) or netdev (e.g. eth1) used for the connection request URL and address change detection. \\\"auto\\\" selects the detected WAN."
+msgstr "Logical network interface (e.g. wan) or netdev (e.g. eth1) used for the connection request URL and address change detection. \\\"auto\\\" selects the detected WAN."
+
+msgid "Connection request port"
+msgstr "Port permintaan koneksi"
+
+msgid "TCP port for the CWMP connection request HTTP server (default 7547)."
+msgstr "Port TCP untuk server HTTP permintaan koneksi CWMP (bawaan 7547)."
+
+msgid "Provisioning code"
+msgstr "Kode provisioning"
+
+msgid "Optional provisioning code reported to the ACS."
+msgstr "Kode provisioning opsional yang dilaporkan ke ACS."
+
+msgid "Log level"
+msgstr "Tingkat log"
+
+msgid "Verbosity of daemon logging to syslog."
+msgstr "Tingkat detail log daemon ke syslog."
+
+msgid "Critical"
+msgstr "Kritis"
+
+msgid "Warning"
+msgstr "Peringatan"
+
+msgid "Notice"
+msgstr "Pemberitahuan"
+
+msgid "Info"
+msgstr "Info"
+
+msgid "Debug"
+msgstr "Debug"
+
+msgid "Connection request username"
+msgstr "Nama pengguna permintaan koneksi"
+
+msgid "Username the ACS must use for connection request authentication."
+msgstr "Nama pengguna yang harus dipakai ACS untuk autentikasi permintaan koneksi."
+
+msgid "Connection request password"
+msgstr "Kata sandi permintaan koneksi"
+
+msgid "Connection request authentication"
+msgstr "Autentikasi permintaan koneksi"
+
+msgid "HTTP authentication scheme for connection requests."
+msgstr "Skema autentikasi HTTP untuk permintaan koneksi."
+
+msgid "Allow remote firmware upgrade from ACS"
+msgstr "Izinkan pembaruan firmware jarak jauh dari ACS"
+
+msgid "SECURITY NOTICE: disabled by default. When enabled, the ACS may send a Download RPC for a firmware image. Images are downloaded over HTTP/HTTPS, size/hash checked (if configured) and strictly validated with sysupgrade -T before flashing. The X2000T backend additionally verifies the container checksum/seal via x2000t-fwupd."
+msgstr "PERHATIAN KEAMANAN: nonaktif secara bawaan. Jika diaktifkan, ACS dapat mengirim RPC Download untuk citra firmware. Citra diunduh melalui HTTP/HTTPS, ukuran/hash diperiksa (jika dikonfigurasi), dan divalidasi ketat dengan sysupgrade -T sebelum ditulis. Backend X2000T juga memverifikasi checksum/segel kontainer melalui x2000t-fwupd."
+
+msgid "Preserve configuration on firmware upgrade"
+msgstr "Pertahankan konfigurasi saat pembaruan firmware"
+
+msgid "Recommended. Runs sysupgrade without -n so /etc/config and TR-069 state (including pending TransferComplete) survive. Unchecking runs sysupgrade -n and wipes the configuration."
+msgstr "Disarankan. Menjalankan sysupgrade tanpa -n sehingga /etc/config dan status TR-069 (termasuk TransferComplete yang tertunda) tetap ada. Jika tidak dicentang, sysupgrade -n dijalankan dan konfigurasi dihapus."
+
+msgid "Expected firmware SHA-256 (optional)"
+msgstr "SHA-256 firmware yang diharapkan (opsional)"
+
+msgid "If set (64 hex characters), a downloaded firmware image must match this SHA-256 digest or the download is rejected."
+msgstr "Jika diisi (64 karakter heksadesimal), citra firmware yang diunduh harus cocok dengan digest SHA-256 ini atau unduhan akan ditolak."
+
+msgid "Must be 64 hexadecimal characters"
+msgstr "Harus 64 karakter heksadesimal"
+
+msgid "HTTP or HTTPS URL of the ACS, e.g. http://acs.example.com:7547/ or https://acs.example.com/"
+msgstr "URL HTTP atau HTTPS milik ACS, mis. http://acs.example.com:7547/ atau https://acs.example.com/"
+
+msgid "URL must start with http:// or https://"
+msgstr "URL harus diawali http:// atau https://"
+
+msgid "ACS username"
+msgstr "Nama pengguna ACS"
+
+msgid "ACS password"
+msgstr "Kata sandi ACS"
+
+msgid "ParameterKey"
+msgstr "ParameterKey"
+
+msgid "Optional parameter key reported to the ACS in Inform messages."
+msgstr "Kunci parameter opsional yang dilaporkan ke ACS dalam pesan Inform."
+
+msgid "Send a periodic Inform to the ACS."
+msgstr "Kirim Inform berkala ke ACS."
+
+msgid "Periodic Inform interval (seconds)"
+msgstr "Interval Inform berkala (detik)"
+
+msgid "Seconds between periodic informs."
+msgstr "Jumlah detik antar-Inform berkala."
+
+msgid "Periodic Inform time"
+msgstr "Waktu Inform berkala"
+
+msgid "Optional UTC reference time for periodic informs (e.g. 2026-01-01T00:00:00Z). Leave empty to use the interval from service start."
+msgstr "Waktu acuan UTC opsional untuk Inform berkala (mis. 2026-01-01T00:00:00Z). Biarkan kosong untuk memakai interval sejak layanan dimulai."
+
+msgid "Verify ACS TLS certificate"
+msgstr "Verifikasi sertifikat TLS ACS"
+
+msgid "Verify the HTTPS certificate and hostname of the ACS. Keep enabled unless using a test ACS with a self-signed certificate."
+msgstr "Verifikasi sertifikat HTTPS dan nama host ACS. Biarkan aktif kecuali memakai ACS uji dengan sertifikat self-signed."
+
+msgid "CA certificate bundle"
+msgstr "Bundel sertifikat CA"
+
+msgid "Path to the CA certificate bundle used for HTTPS ACS connections."
+msgstr "Lokasi bundel sertifikat CA yang dipakai untuk koneksi HTTPS ke ACS."

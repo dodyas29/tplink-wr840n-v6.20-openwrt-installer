@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "nslookup $*" >> "${TEST_LOG:-/tmp/tr069-test.log}"
+echo "Server:		127.0.0.1"
+echo "Address:	127.0.0.1#53"
+echo ""
+echo "Name:	example.org"
+echo "Address: 93.184.216.34"
+exit 0

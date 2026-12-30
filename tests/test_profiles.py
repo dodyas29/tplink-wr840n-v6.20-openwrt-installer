@@ -1,0 +1,262 @@
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "wr840n_installer.py"
+spec = importlib.util.spec_from_file_location("wr840n_installer", SCRIPT)
+inst = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inst)
+
+EXPECTED = {
+    "wan": ("6t 1 2 3 4", "6t 0t", "0x01", "0x1e", 0),
+    "lan1": ("6t 2 3 4", "6t 1t", "0x02", "0x1c", 1),
+    "lan2": ("6t 1 3 4", "6t 2t", "0x04", "0x1a", 2),
+    "lan3": ("6t 1 2 4", "6t 3t", "0x08", "0x16", 3),
+    "lan4": ("6t 1 2 3", "6t 4t", "0x10", "0x0e", 4),
+}
+
+
+def sample_cfg():
+    cfg = dict(inst.DEFAULT_CONFIG)
+    cfg.update({
+        "wan_port": "lan2",
+        "vlan_wan": 201,
+        "vlan_tr069": 202,
+        "vlan_hotspot": 203,
+        "hotspot_ssid": "Hotspot-Example",
+        "acs_url": "http://acs.example.test:7547",
+        "acs_username": "acs-user",
+        "acs_password": "acs-secret",
+        "tr069_username": "easycwmp",
+        "tr069_password": "local-secret",
+        "stock_username": "admin",
+        "stock_password": "stock-secret",
+    })
+    return cfg
+
+
+class ProfileTests(unittest.TestCase):
+    def test_all_profiles(self):
+        for name, (vlan1, wan, wan_led, lan_led, port) in EXPECTED.items():
+            pr = inst.profile_for(name)
+            self.assertEqual(pr["port"], port)
+            self.assertEqual(pr["vlan1_ports"], vlan1)
+            self.assertEqual(pr["wan_vlan_ports"], wan)
+            self.assertEqual(pr["wan_led_mask"], wan_led)
+            self.assertEqual(pr["lan_led_mask"], lan_led)
+
+    def test_generated_network_uses_custom_vlans(self):
+        cfg = sample_cfg()
+        for name, (vlan1, wan, _, _, _) in EXPECTED.items():
+            text = inst.generate_network(name, cfg)
+            self.assertIn(f"option ports '{vlan1}'", text)
+            self.assertIn(f"option ports '{wan}'", text)
+            self.assertEqual(text.count(f"option ports '{wan}'"), 3)
+            self.assertIn("option ipaddr '192.168.1.1'", text)
+            self.assertIn("option ifname 'eth0.201'", text)
+            self.assertIn("option ifname 'eth0.202'", text)
+            self.assertIn("option ifname 'eth0.203'", text)
+            self.assertIn("option vlan '201'", text)
+            self.assertIn("option vlan '202'", text)
+            self.assertIn("option vlan '203'", text)
+            self.assertNotIn("ula_prefix", text)
+            self.assertNotIn("wan6", text)
+
+    def test_vlan_validation_no_defaults(self):
+        cfg = dict(inst.DEFAULT_CONFIG)
+        self.assertIsNone(cfg["vlan_wan"])
+        self.assertIsNone(cfg["vlan_tr069"])
+        self.assertIsNone(cfg["vlan_hotspot"])
+        self.assertEqual(cfg["acs_url"], "")
+        self.assertEqual(cfg["hotspot_ssid"], "")
+        with self.assertRaises(inst.InstallerError):
+            inst.validated_vlans(cfg)
+        bad = sample_cfg()
+        bad["vlan_hotspot"] = bad["vlan_wan"]
+        with self.assertRaises(inst.InstallerError):
+            inst.validated_vlans(bad)
+        for bad_val in (0, 1, 4095, "x", None):
+            with self.assertRaises(inst.InstallerError):
+                inst.parse_vlan(bad_val, "VLAN")
+
+    def test_generated_system(self):
+        for name, (_, _, wan_led, lan_led, _) in EXPECTED.items():
+            text = inst.generate_system(name)
+            self.assertIn(f"option port_mask '{wan_led}'", text)
+            self.assertIn(f"option port_mask '{lan_led}'", text)
+            self.assertIn("config led 'led_wan_orange'", text)
+            self.assertIn("option hostname 'OpenWrt'", text)
+            self.assertIn("option zonename 'Asia/Jakarta'", text)
+            self.assertIn("option timezone 'WIB-7'", text)
+
+    def test_generated_wireless(self):
+        text = inst.generate_wireless(sample_cfg())
+        self.assertIn("option ssid 'Openwrt-Bakung'", text)
+        self.assertIn("option ssid 'Hotspot-Example'", text)
+        self.assertIn("option network 'lan'", text)
+        self.assertIn("option network 'hotspot'", text)
+        with self.assertRaises(inst.InstallerError):
+            inst.generate_wireless(dict(inst.DEFAULT_CONFIG))
+
+    def test_generated_wan_led(self):
+        for name, (_, _, _, _, port) in EXPECTED.items():
+            text = inst.generate_wan_led(name)
+            self.assertIn(f"PORT={port}", text)
+            self.assertIn(f"switch port {port}", text)
+            self.assertIn("delay_on", text)
+            self.assertIn("500", text)
+
+    def test_tr069_generation_and_redaction(self):
+        cfg = sample_cfg()
+        text = inst.generate_tr069(cfg)
+        self.assertIn("option interface 'eth0.202'", text)
+        self.assertIn("option password 'local-secret'", text)
+        self.assertIn("option password 'acs-secret'", text)
+        self.assertIn("option url 'http://acs.example.test:7547'", text)
+        red = inst.generate_tr069(cfg, redact=True)
+        self.assertNotIn("local-secret", red)
+        self.assertNotIn("acs-secret", red)
+        self.assertIn("<redacted>", red)
+
+    def test_uci_quote(self):
+        self.assertEqual(inst.uci_quote("abc"), "'abc'")
+        self.assertIn("\\\"", inst.uci_quote("a'b\"c"))
+
+    def test_config_example_has_no_sensitive_defaults(self):
+        data = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
+        for key in ["wan_port", "vlan_wan", "vlan_tr069", "vlan_hotspot"]:
+            self.assertIsNone(data[key])
+        for key in ["hotspot_ssid", "acs_url", "acs_username", "acs_password", "tr069_password", "stock_password"]:
+            self.assertEqual(data[key], "")
+        self.assertEqual(data["wifi_ssid"], "Openwrt-Bakung")
+
+    def test_save_config_permissions(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "nested" / "config.json"
+            inst.save_config(path, sample_cfg())
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+            self.assertEqual(json.loads(path.read_text())["vlan_wan"], 201)
+
+    def test_assets_manifest(self):
+        inst.verify_assets()
+        self.assertEqual(inst.sha256_file(inst.FIRMWARE_FILE), inst.EXPECTED_FIRMWARE_SHA256)
+
+    def test_bundle(self):
+        cfg = sample_cfg()
+        data = inst.build_bundle("lan2", cfg)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r") as tar:
+            names = set(tar.getnames())
+            for required in [
+                "etc/config/network",
+                "etc/config/system",
+                "etc/config/wireless",
+                "etc/config/dhcp",
+                "etc/config/firewall",
+                "etc/config/tr069",
+                "etc/init.d/wan-led",
+                "etc/init.d/tr069",
+                "etc/hotplug.d/iface/99-tr069",
+                "usr/sbin/easycwmpd",
+                "usr/share/tr069/datamodel.sh",
+                "usr/share/luci/menu.d/luci-app-tr069.json",
+                "www/luci-static/resources/view/tr069/status.js",
+            ]:
+                self.assertIn(required, names)
+            net = tar.extractfile("etc/config/network").read().decode()
+            self.assertIn("option ports '6t 1 3 4'", net)
+            self.assertIn("option ports '6t 2t'", net)
+            self.assertIn("option ifname 'eth0.201'", net)
+            self.assertIn("option ifname 'eth0.202'", net)
+            self.assertIn("option ifname 'eth0.203'", net)
+            wireless = tar.extractfile("etc/config/wireless").read().decode()
+            self.assertIn("option ssid 'Openwrt-Bakung'", wireless)
+            self.assertIn("option ssid 'Hotspot-Example'", wireless)
+            led = tar.extractfile("etc/init.d/wan-led").read().decode()
+            self.assertIn("PORT=2", led)
+            mode = tar.getmember("usr/sbin/easycwmpd").mode & 0o777
+            self.assertEqual(mode, 0o755)
+
+    def test_prompt_wan_port_always_asks_and_accepts_default(self):
+        buf = io.StringIO()
+        with mock.patch("builtins.input", return_value="") as m, contextlib.redirect_stdout(buf):
+            self.assertEqual(inst.prompt_wan_port("lan1"), "lan1")
+        self.assertIn("Pilih port WAN", buf.getvalue())
+        self.assertIn("LAN1 (port 1)", buf.getvalue())
+        self.assertIn("Enter = LAN1", m.call_args[0][0])
+        with mock.patch("builtins.input", return_value="4"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_wan_port("lan1"), "lan3")
+        with mock.patch("builtins.input", return_value="5"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_wan_port("lan1"), "lan4")
+        with mock.patch("builtins.input", return_value="2"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_wan_port(None), "lan1")
+
+    def test_prompt_secret_defaults(self):
+        with mock.patch.object(inst.getpass, "getpass", return_value=""):
+            self.assertEqual(inst.prompt_secret("pw", existing="saved"), "saved")
+            self.assertEqual(inst.prompt_secret("pw", default="easycwmp"), "easycwmp")
+        with mock.patch.object(inst.getpass, "getpass", return_value="newpass"):
+            self.assertEqual(inst.prompt_secret("pw", existing="saved"), "newpass")
+
+    def test_required_prompts_have_no_defaults(self):
+        with mock.patch("builtins.input", side_effect=["", "201"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_vlan_required("VLAN WAN"), 201)
+        with mock.patch("builtins.input", side_effect=["", "Hotspot-X"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_hotspot_ssid_required(), "Hotspot-X")
+        with mock.patch("builtins.input", side_effect=["", "http://acs.example.test:7547"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_acs_url_required(), "http://acs.example.test:7547")
+        with mock.patch("builtins.input", side_effect=["201"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_vlan_required("VLAN WAN"), 201)
+
+    def test_stock_noninteractive_requires_explicit_wan_port(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = os.path.join(td, "config.json")
+            Path(cfg_path).write_text('{"wan_port": "lan1"}\n', encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(SCRIPT), "--dry-run", "--non-interactive", "--config", cfg_path],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("--wan-port", r.stderr)
+
+    def test_dry_run_cli(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = os.path.join(td, "config.json")
+            r = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT), "--dry-run", "--non-interactive",
+                    "--wan-port", "lan3",
+                    "--vlan-wan", "201", "--vlan-tr069", "202", "--vlan-hotspot", "203",
+                    "--hotspot-ssid", "Hotspot-Example",
+                    "--acs-url", "http://acs.example.test:7547",
+                    "--config", cfg,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("LAN3 (port 3)", r.stdout)
+            self.assertIn("option ports '6t 1 2 4'", r.stdout)
+            self.assertIn("option ports '6t 3t'", r.stdout)
+            self.assertIn("0x08", r.stdout)
+            self.assertIn("0x16", r.stdout)
+            self.assertIn("VLAN WAN/TR069/Hotspot: 201 / 202 / 203", r.stdout)
+            self.assertIn("Openwrt-Bakung / Hotspot-Example", r.stdout)
+            self.assertIn("option ifname 'eth0.201'", r.stdout)
+            self.assertIn("option ifname 'eth0.202'", r.stdout)
+            self.assertIn("option ifname 'eth0.203'", r.stdout)
+            self.assertFalse(os.path.exists(cfg))
+
+
+if __name__ == "__main__":
+    unittest.main()

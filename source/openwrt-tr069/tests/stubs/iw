@@ -1,0 +1,46 @@
+#!/bin/sh
+# Stub iw command for host tests.
+case "$1 $2 $3" in
+	"dev wlan1 station")
+		cat <<'EOF'
+Station 02:aa:bb:cc:dd:22 (on wlan1)
+	signal:  	-55 [-60, -52] dBm
+	signal avg:	-56 dBm
+	tx bitrate:	65.0 MBit/s
+	rx bytes:	123456
+	tx bytes:	654321
+	connected time:	120
+EOF
+		;;
+	"dev wlan0 station")
+		cat <<'EOF'
+Station 02:aa:bb:cc:dd:33 (on wlan0)
+	signal:  	-48 [-50, -47] dBm
+	rx bytes:	99999
+	tx bytes:	88888
+	connected time:	500
+EOF
+		;;
+	"dev  "*)
+		cat <<'EOF'
+phy#0
+	Interface wlan0
+		ifindex 8
+		wdev 0x1
+		addr 02:aa:bb:cc:dd:10
+		type mesh point
+		wiphy 0
+		channel 36 (5180 MHz), width: 20 MHz, center1: 5180 MHz
+phy#1
+	Interface wlan1
+		ifindex 9
+		wdev 0x2
+		addr 02:aa:bb:cc:dd:11
+		type AP
+		wiphy 1
+		ssid OpenWrt
+		channel 1 (2412 MHz), width: 20 MHz, center1: 2412 MHz
+EOF
+		;;
+esac
+exit 0

@@ -1,0 +1,38 @@
+# TR-069 / CWMP client configuration template.
+# Replace all CHANGE_ME values and the example interface/VLAN before use.
+# Do not commit real credentials.
+
+config local 'local'
+	option enable '1'
+	# contoh; sesuaikan VLAN TR-069 Anda
+	option interface 'eth0.202'
+	option port '7547'
+	option ubus_socket '/var/run/ubus.sock'
+	option username 'CHANGE_ME'
+	option password 'CHANGE_ME'
+	option provisioning_code ''
+	option authentication 'Digest'
+	option logging_level '3'
+	option datamodel 'both'
+	option allow_firmware_upgrade '0'
+	option firmware_keep_config '1'
+	option firmware_sha256 ''
+
+config acs 'acs'
+	option url 'http://CHANGE_ME:7547'
+	option username 'CHANGE_ME'
+	option password 'CHANGE_ME'
+	option parameter_key ''
+	option periodic_enable '1'
+	option periodic_interval '200'
+	option http100continue_disable '1'
+	option ssl_verify '1'
+	option ssl_cacert '/etc/ssl/certs/ca-certificates.crt'
+
+config device 'device'
+	option manufacturer 'OpenWrt'
+	option oui 'FFFFFF'
+	option product_class 'OpenWrt'
+	option serial_number ''
+	option hardware_version '1.0'
+	option software_version ''

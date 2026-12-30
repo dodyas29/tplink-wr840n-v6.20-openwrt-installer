@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stub ping for host tests.
+LOG="${TEST_LOG:-/tmp/tr069-test.log}"
+echo "ping $*" >> "$LOG"
+case "$*" in
+	*unreachable*) echo "3 packets transmitted, 0 packets received, 100% packet loss"; exit 1 ;;
+	*)
+		echo "PING $*"
+		echo "3 packets transmitted, 3 packets received, 0% packet loss"
+		echo "round-trip min/avg/max = 1.200/2.500/3.400 ms"
+		exit 0 ;;
+esac
