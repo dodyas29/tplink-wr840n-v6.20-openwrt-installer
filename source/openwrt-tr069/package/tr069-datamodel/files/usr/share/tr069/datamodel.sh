@@ -42,7 +42,6 @@ handle_get() {
 	local class="$1" param="$2" arg="$3"
 	local root="180" nl="" line path wr ty out
 
-	dm_preload_base
 	case "$class" in
 		value)
 			if dm_get_requested "$param"; then
@@ -83,6 +82,11 @@ handle_get() {
 				fi
 				return 0
 			fi
+
+			# Tree emission only preloads snapshots overlapping this prefix;
+			# no dm_preload_base is needed for schema-only requests.
+			DM_QUERY_PREFIX="$param"
+			DM_QUERY_NL="$nl"
 
 			# exact leaf or object handling when path lacks trailing dot
 			local tree="$root"

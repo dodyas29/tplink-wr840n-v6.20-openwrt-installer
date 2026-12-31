@@ -24,6 +24,7 @@ declare("InternetGatewayDevice.LANDevice.1.Hosts.Host.*.MACAddress", {path: minu
 declare("InternetGatewayDevice.LANDevice.1.Hosts.Host.*.Active", {path: minutes, value: minutes});
 declare("InternetGatewayDevice.LANDevice.1.Hosts.Host.*.InterfaceType", {path: minutes, value: minutes});
 declare("InternetGatewayDevice.LANDevice.1.Hosts.Host.*.LeaseTimeRemaining", {path: minutes, value: minutes});
+declare("InternetGatewayDevice.ManagementServer.ConnectionRequestURL", {path: minutes, value: minutes});
 declare("InternetGatewayDevice.WANDevice.*.WANConnectionDevice.*.WANPPPConnection.*.ConnectionStatus", {path: hourly, value: hourly});
 declare("InternetGatewayDevice.WANDevice.*.WANConnectionDevice.*.WANPPPConnection.*.ExternalIPAddress", {path: hourly, value: hourly});
 declare("InternetGatewayDevice.WANDevice.*.WANConnectionDevice.*.WANPPPConnection.*.SubnetMask", {path: hourly, value: hourly});

@@ -4,6 +4,31 @@
 TR069_PROMPT="easycwmp>"
 DM_CACHE=""
 PENDING_DIR=""
+DM_QUERY_PREFIX=""
+DM_QUERY_NL=""
+DM_SKIP_IW=0
+DM_SKIP_ASSOC=0
+
+# True when the current GetParameterNames request is at or below path.
+dm_q_under() {
+	local q="${DM_QUERY_PREFIX:-}" p="$1"
+	[ -n "$q" ] || return 1
+	q=${q%.}; p=${p%.}
+	[ "$q" = "$p" ] && return 0
+	case "$q" in "$p".*) return 0 ;; esac
+	return 1
+}
+
+# True when the current GetParameterNames request overlaps path (ancestor or descendant).
+dm_q_overlap() {
+	local q="${DM_QUERY_PREFIX:-}" p="$1"
+	[ -n "$q" ] || return 0
+	q=${q%.}; p=${p%.}
+	[ "$q" = "$p" ] && return 0
+	case "$q" in "$p".*) return 0 ;; esac
+	case "$p" in "$q".*) return 0 ;; esac
+	return 1
+}
 
 dm_setup_dirs() {
 	mkdir -p "$TR069_RUN_DIR" "$TR069_STATE_DIR" "$TR069_RUN_DIR/diag" \
@@ -231,30 +256,41 @@ dm_uc_parse_line() { # $1 = line, sets DM_LHS/DM_RHS
 }
 
 dm_uci_preload() {
-	local pkg="$1" line lhs rhs rest sec opt val d
+	local pkg="$1" d
 	[ -f "$DM_CACHE/uci_${pkg}.loaded" ] && return 0
 	d="$DM_CACHE/uci_$pkg"
 	rm -rf "$d"
 	mkdir -p "$d"
-	"$TR069_UCI" -q show "$pkg" 2>/dev/null | while IFS= read -r line; do
-		case "$line" in *"="*) ;; *) continue ;; esac
-		dm_uc_parse_line "$line"
-		lhs="$DM_LHS"; rhs="$DM_RHS"
-		case "$lhs" in
-			"$pkg".*) rest=${lhs#"$pkg".} ;;
-			*) continue ;;
-		esac
-		case "$rest" in
-			*.*)
-				sec=${rest%%.*}
-				opt=${rest#*.}
-				printf '%s\n' "$rhs" >> "$d/opt_${sec}_${opt}"
-				;;
-			*)
-				printf '%s\n' "$rest" >> "$d/sec_${rhs}"
-				;;
-		esac
-	done
+	# Parse once in awk instead of a shell loop + per-option append fork.
+	"$TR069_UCI" -q show "$pkg" 2>/dev/null | awk -v pkg="$pkg" -v dir="$d" '
+		function unquote(s) {
+			if (length(s) >= 2 && substr(s, 1, 1) == "\047" && substr(s, length(s), 1) == "\047") {
+				s = substr(s, 2, length(s) - 2)
+				gsub("\047\\\\\047\047", "\047", s)
+			}
+			return s
+		}
+		{
+			eq = index($0, "=")
+			if (eq == 0) next
+			lhs = substr($0, 1, eq - 1)
+			rhs = substr($0, eq + 1)
+			if (index(lhs, pkg ".") != 1) next
+			rest = substr(lhs, length(pkg) + 2)
+			dot = index(rest, ".")
+			if (dot > 0) {
+				sec = substr(rest, 1, dot - 1)
+				opt = substr(rest, dot + 1)
+				file = dir "/opt_" sec "_" opt
+				print unquote(rhs) >> file
+				close(file)
+			} else {
+				file = dir "/sec_" unquote(rhs)
+				print rest >> file
+				close(file)
+			}
+		}
+	'
 	: > "$DM_CACHE/uci_${pkg}.loaded"
 }
 
@@ -659,6 +695,41 @@ dm_bridge_preload() {
 # Runtime snapshot: Wi-Fi (UCI wireless + iw)
 # ---------------------------------------------------------------------------
 
+# Map wireless UCI sections to netdev names via netifd's ubus status.
+# This avoids `iw dev`, which can block for seconds under load on mt76.
+dm_wifi_status_preload() {
+	[ -f "$DM_CACHE/wifi_map.loaded" ] && return 0
+	local dump="$DM_CACHE/wifi_status.json"
+	rm -f "$DM_CACHE"/wifi_map_*
+	"$TR069_UBUS" call network.wireless status > "$dump" 2>/dev/null || : > "$dump"
+	if [ -s "$dump" ]; then
+		# netifd emits "section" before "ifname" for each interface; parse
+		# in awk to avoid the shell jshn loops (hundreds of ms on WR840N).
+		awk -v dir="$DM_CACHE" '
+			/"section":/ {
+				s = $0
+				sub(/^.*"section": *"/, "", s)
+				sub(/".*$/, "", s)
+				sec = s
+				next
+			}
+			/"ifname":/ {
+				if (sec != "") {
+					x = $0
+					sub(/^.*"ifname": *"/, "", x)
+					sub(/".*$/, "", x)
+					if (x != "") {
+						sub(/[^A-Za-z0-9_.-]/, "_", sec)
+						print x > (dir "/wifi_map_" sec)
+					}
+					sec = ""
+				}
+			}
+		' "$dump"
+	fi
+	touch "$DM_CACHE/wifi_map.loaded"
+}
+
 dm_iw_parse() {
 	"$TR069_IW" dev 2>/dev/null | awk '
 		function flush() {
@@ -678,11 +749,13 @@ dm_iw_parse() {
 dm_wifi_preload() {
 	[ -f "$DM_CACHE/wifi.loaded" ] && return 0
 	dm_uci_preload wireless
-	dm_uci_preload network
 	local sec idx=0 r=0 band disabled channel htmode country txpower phy
 	local dev mode ifname ssid mesh_id encryption key hidden network status
 	local iw_line iw_if iw_phy iw_type iw_addr iw_ssid iw_chan iw_width
-	local used_ifaces="" phy_num phy_cfg match found
+	local used_ifaces="" phy_num phy_cfg match found iw_parsed=0
+	if [ "${DM_SKIP_IW:-0}" != "1" ]; then
+		dm_wifi_status_preload
+	fi
 
 	: > "$DM_CACHE/wifi_radios"
 	if [ -f "$DM_CACHE/uci_wireless/sec_wifi-device" ]; then
@@ -720,9 +793,6 @@ dm_wifi_preload() {
 	printf '%s\n' "$r" > "$DM_CACHE/wifi_radio_count"
 
 	: > "$DM_CACHE/iw_ifaces"
-	if command -v "$TR069_IW" >/dev/null 2>&1; then
-		dm_iw_parse
-	fi
 
 	idx=0
 	if [ -f "$DM_CACHE/uci_wireless/sec_wifi-iface" ]; then
@@ -751,8 +821,20 @@ dm_wifi_preload() {
 			fi
 			[ -n "$ridx" ] || ridx=0
 
-			# Resolve ifname via iw output when missing or not present in sysfs
+			# Prefer the netifd section->ifname map; only use iw as fallback.
 			if [ -z "$ifname" ] || [ ! -e "$TR069_SYSFS/$ifname" ]; then
+				[ -f "$DM_CACHE/wifi_map_$sec" ] && IFS= read -r ifname < "$DM_CACHE/wifi_map_$sec" 2>/dev/null
+			fi
+			if [ "${DM_SKIP_IW:-0}" = "1" ]; then
+				:
+			elif [ -z "$ifname" ] || [ ! -e "$TR069_SYSFS/$ifname" ]; then
+				if [ "$iw_parsed" = "0" ]; then
+					: > "$DM_CACHE/iw_ifaces"
+					if command -v "$TR069_IW" >/dev/null 2>&1; then
+						dm_iw_parse
+					fi
+					iw_parsed=1
+				fi
 				found=""
 				phy_cfg=""
 				[ "$ridx" -gt 0 ] && { dm_cache_get "$DM_CACHE/wifi_rad_${ridx}_phy"; phy_cfg="$DM_CACHE_VAL"; }
@@ -842,6 +924,7 @@ dm_wifi_preload() {
 
 dm_wifi_assoc_preload() { # iface index
 	local idx="$1" ifname=""
+	[ "${DM_SKIP_ASSOC:-0}" = "1" ] && return 0
 	[ -f "$DM_CACHE/wifi_assoc_${idx}.loaded" ] && return 0
 	dm_cache_get "$DM_CACHE/wifi_if_${idx}_ifname"; ifname="$DM_CACHE_VAL"
 	: > "$DM_CACHE/wifi_assoc_${idx}"

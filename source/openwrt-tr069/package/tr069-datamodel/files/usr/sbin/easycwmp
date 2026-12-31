@@ -18,6 +18,11 @@ trap 'dm_cleanup; exit 0' HUP INT TERM
 run_json_loop() {
 	json_load "$1"
 	json_get_var command command
+	# Each command in a persistent session starts with a fresh query scope.
+	DM_QUERY_PREFIX=""
+	DM_QUERY_NL=""
+	DM_SKIP_IW=0
+	DM_SKIP_ASSOC=0
 	case "$command" in
 		end)
 			printf '%s\n' "$TR069_PROMPT"

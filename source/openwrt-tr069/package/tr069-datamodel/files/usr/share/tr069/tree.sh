@@ -284,7 +284,44 @@ dm_wan_proto() {
 # --- TR-181 tree -----------------------------------------------------------
 
 dm_emit_181() {
-	local p i n idx
+	local p i n idx nl="${DM_QUERY_NL:-0}"
+	local do_hosts=1 do_eth=1 do_bridge=1 do_net=1 do_dhcp=1 do_portmap=1 do_routes=1 do_wifi=1 do_assoc=1
+	# Scoped GetParameterNames only needs preloads for sections that overlap
+	# the prefix; nextLevel=1 ancestors need none, and the heavy iw station
+	# dump is reserved for AssociatedDevice/WiFi leaves.
+	if [ -n "${DM_QUERY_PREFIX:-}" ]; then
+		if [ "$nl" = "1" ]; then
+			do_hosts=0; do_eth=0; do_bridge=0; do_net=0; do_dhcp=0; do_portmap=0; do_routes=0; do_wifi=0; do_assoc=0
+			dm_q_under "Device.Hosts.Host." && do_hosts=1
+			dm_q_under "Device.Ethernet.Interface." && do_eth=1
+			dm_q_under "Device.Bridging.Bridge." && do_bridge=1
+			dm_q_under "Device.IP.Interface." && do_net=1
+			dm_q_under "Device.DHCPv4.Client." && do_dhcp=1
+			dm_q_under "Device.DHCPv4.Server.Pool." && do_dhcp=1
+			dm_q_under "Device.NAT.PortMapping." && do_portmap=1
+			dm_q_under "Device.Routing.Router.1.IPv4Forwarding." && do_routes=1
+			dm_q_under "Device.WiFi.Radio." && do_wifi=1
+			dm_q_under "Device.WiFi.SSID." && do_wifi=1
+			dm_q_under "Device.WiFi.AccessPoint." && do_wifi=1
+			if [ "$do_wifi" = "1" ]; then
+				case "$DM_QUERY_PREFIX" in
+					*AssociatedDevice*) do_assoc=1; DM_SKIP_ASSOC=0; DM_SKIP_IW=0 ;;
+				esac
+			fi
+		else
+			dm_q_overlap "Device.Hosts." && do_hosts=1 || do_hosts=0
+			dm_q_overlap "Device.Ethernet." && do_eth=1 || do_eth=0
+			dm_q_overlap "Device.Bridging." && do_bridge=1 || do_bridge=0
+			dm_q_overlap "Device.IP." && do_net=1 || do_net=0
+			if dm_q_overlap "Device.DHCPv4." || dm_q_overlap "Device.DHCPv6."; then do_dhcp=1; else do_dhcp=0; fi
+			dm_q_overlap "Device.NAT." && do_portmap=1 || do_portmap=0
+			dm_q_overlap "Device.Routing." && do_routes=1 || do_routes=0
+			dm_q_overlap "Device.WiFi." && do_wifi=1 || do_wifi=0
+			[ "$do_wifi" = "1" ] && do_assoc=1 || do_assoc=0
+		fi
+	fi
+	[ "$do_dhcp" = "1" ] && dm_uci_preload network && dm_uci_preload dhcp
+	[ "$do_portmap" = "1" ] && dm_uci_preload firewall
 	printf 'Device.|0|-\n'
 	t_leaf "Device.RootDataModelVersion" 0 xsd:string
 	t_deviceinfo "Device.DeviceInfo"
@@ -300,7 +337,7 @@ dm_emit_181() {
 	t_nslookup "Device.NSLookupDiagnostics"
 
 	# Hosts
-	dm_hosts_preload
+	[ "$do_hosts" = "1" ] && dm_hosts_preload
 	t_obj "Device.Hosts"
 	dm_cache_get "$DM_CACHE/hosts_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "Device.Hosts.HostNumberOfEntries" 0 xsd:unsignedInt
@@ -318,7 +355,7 @@ dm_emit_181() {
 	done
 
 	# Ethernet
-	dm_eth_preload
+	[ "$do_eth" = "1" ] && dm_eth_preload
 	t_obj "Device.Ethernet"
 	dm_cache_get "$DM_CACHE/eth_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "Device.Ethernet.InterfaceNumberOfEntries" 0 xsd:unsignedInt
@@ -339,7 +376,7 @@ dm_emit_181() {
 	done
 
 	# Bridging
-	dm_bridge_preload
+	[ "$do_bridge" = "1" ] && dm_bridge_preload
 	t_obj "Device.Bridging"
 	dm_cache_get "$DM_CACHE/br_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "Device.Bridging.BridgeNumberOfEntries" 0 xsd:unsignedInt
@@ -370,7 +407,7 @@ dm_emit_181() {
 	done
 
 	# IP interfaces
-	dm_net_preload
+	[ "$do_net" = "1" ] && dm_net_preload
 	t_obj "Device.IP"
 	dm_cache_get "$DM_CACHE/net_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "Device.IP.InterfaceNumberOfEntries" 0 xsd:unsignedInt
@@ -413,7 +450,7 @@ dm_emit_181() {
 	done
 
 	# DHCPv4
-	dm_uci_preload dhcp
+	[ "$do_dhcp" = "1" ] && dm_uci_preload dhcp
 	t_obj "Device.DHCPv4"
 	dm_dhcpclient_count
 	t_leaf "Device.DHCPv4.ClientNumberOfEntries" 0 xsd:unsignedInt
@@ -483,7 +520,7 @@ dm_emit_181() {
 	done
 
 	# Routing
-	dm_routes_preload
+	[ "$do_routes" = "1" ] && dm_routes_preload
 	t_obj "Device.Routing"
 	t_leaf "Device.Routing.RouterNumberOfEntries" 0 xsd:unsignedInt
 	t_obj "Device.Routing.Router"
@@ -513,7 +550,7 @@ dm_emit_181() {
 	t_leaf "Device.Firewall.Config" 0 xsd:string
 
 	# Wi-Fi
-	dm_wifi_preload
+	[ "$do_wifi" = "1" ] && dm_wifi_preload
 	t_obj "Device.WiFi"
 	local rcount icount
 	dm_cache_get "$DM_CACHE/wifi_radio_count"; rcount="${DM_CACHE_VAL:-0}"
@@ -564,7 +601,9 @@ dm_emit_181() {
 		t_leaf "$ap.Security.WEPKey" 1 xsd:string
 		t_leaf "$ap.AssociatedDeviceNumberOfEntries" 0 xsd:unsignedInt
 		t_obj "$ap.AssociatedDevice"
-		dm_wifi_assoc_preload "$i"
+		if [ "$do_assoc" = "1" ] && [ "${DM_SKIP_ASSOC:-0}" != "1" ]; then
+			dm_wifi_assoc_preload "$i"
+		fi
 		local an=0 line
 		if [ -f "$DM_CACHE/wifi_assoc_$i" ]; then
 			while IFS= read -r line; do [ -n "$line" ] && an=$((an + 1)); done < "$DM_CACHE/wifi_assoc_$i"
@@ -605,7 +644,39 @@ t_wan_stats() {
 }
 
 dm_emit_098() {
-	local p i n
+	local p i n nl="${DM_QUERY_NL:-0}"
+	local do_routes=1 do_eth=1 do_wifi=1 do_assoc=1 do_hosts=1 do_wan=1 do_portmap=1
+	# Avoid loading every dynamic snapshot for a narrow schema query. For
+	# example WLANConfiguration. nextLevel=1 only needs the UCI interface
+	# count; skipping iw dev/station dump removes the main latency spike.
+	if [ -n "${DM_QUERY_PREFIX:-}" ]; then
+		if [ "$nl" = "1" ]; then
+			do_routes=0; do_eth=0; do_wifi=0; do_assoc=0; do_hosts=0; do_wan=0; do_portmap=0
+			dm_q_under "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig." && do_eth=1
+			dm_q_under "InternetGatewayDevice.LANDevice.1.WLANConfiguration." && do_wifi=1
+			dm_q_under "InternetGatewayDevice.LANDevice.1.Hosts.Host." && do_hosts=1
+			dm_q_under "InternetGatewayDevice.Layer3Forwarding.Forwarding." && do_routes=1
+			dm_q_under "InternetGatewayDevice.WANDevice." && do_wan=1
+			if [ "$do_wifi" = "1" ]; then
+				case "$DM_QUERY_PREFIX" in
+					*AssociatedDevice*) do_assoc=1; DM_SKIP_ASSOC=0; DM_SKIP_IW=0 ;;
+				esac
+			fi
+			case "$DM_QUERY_PREFIX" in
+				*WANDevice*PortMapping*) do_portmap=1 ;;
+			esac
+		else
+			dm_q_overlap "InternetGatewayDevice.Layer3Forwarding." && do_routes=1 || do_routes=0
+			dm_q_overlap "InternetGatewayDevice.LANDevice.1.LANEthernetInterfaceConfig." && do_eth=1 || do_eth=0
+			dm_q_overlap "InternetGatewayDevice.LANDevice.1.WLANConfiguration." && do_wifi=1 || do_wifi=0
+			dm_q_overlap "InternetGatewayDevice.LANDevice.1.Hosts." && do_hosts=1 || do_hosts=0
+			dm_q_overlap "InternetGatewayDevice.WANDevice." && do_wan=1 || do_wan=0
+			[ "$do_wifi" = "1" ] && do_assoc=1 || do_assoc=0
+			[ "$do_wan" = "1" ] && do_portmap=1 || do_portmap=0
+		fi
+	fi
+	[ "$do_portmap" = "1" ] && dm_uci_preload firewall
+	[ "$do_wan" = "1" ] || DM_WAN_PROTO="${DM_WAN_PROTO:-dhcp}"
 	printf 'InternetGatewayDevice.|0|-\n'
 	t_leaf "InternetGatewayDevice.RootDataModelVersion" 0 xsd:string
 	t_deviceinfo "InternetGatewayDevice.DeviceInfo"
@@ -626,7 +697,7 @@ dm_emit_098() {
 	t_leaf "InternetGatewayDevice.Firewall.Config" 0 xsd:string
 
 	# Layer3Forwarding
-	dm_routes_preload
+	[ "$do_routes" = "1" ] && dm_routes_preload
 	t_obj "InternetGatewayDevice.Layer3Forwarding"
 	dm_cache_get "$DM_CACHE/routes_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "InternetGatewayDevice.Layer3Forwarding.ForwardingNumberOfEntries" 0 xsd:unsignedInt
@@ -662,7 +733,7 @@ dm_emit_098() {
 	t_leaf "$p.MACAddress" 0 xsd:string
 
 	# LAN Ethernet
-	dm_eth_preload
+	[ "$do_eth" = "1" ] && dm_eth_preload
 	p="InternetGatewayDevice.LANDevice.1"
 	dm_cache_get "$DM_CACHE/eth_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "$p.LANEthernetInterfaceConfigNumberOfEntries" 0 xsd:unsignedInt
@@ -681,7 +752,7 @@ dm_emit_098() {
 	done
 
 	# WLANConfiguration
-	dm_wifi_preload
+	[ "$do_wifi" = "1" ] && dm_wifi_preload
 	dm_cache_get "$DM_CACHE/wifi_iface_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "$p.WLANConfigurationNumberOfEntries" 0 xsd:unsignedInt
 	t_obj "$p.WLANConfiguration"
@@ -713,7 +784,9 @@ dm_emit_098() {
 		t_leaf "$w.AssociatedDeviceNumberOfEntries" 0 xsd:unsignedInt
 		t_leaf "$w.TotalAssociations" 0 xsd:unsignedInt
 		t_obj "$w.AssociatedDevice"
-		dm_wifi_assoc_preload "$i"
+		if [ "$do_assoc" = "1" ] && [ "${DM_SKIP_ASSOC:-0}" != "1" ]; then
+			dm_wifi_assoc_preload "$i"
+		fi
 		local an=0 line
 		if [ -f "$DM_CACHE/wifi_assoc_$i" ]; then
 			while IFS= read -r line; do [ -n "$line" ] && an=$((an + 1)); done < "$DM_CACHE/wifi_assoc_$i"
@@ -732,7 +805,7 @@ dm_emit_098() {
 	done
 
 	# Hosts
-	dm_hosts_preload
+	[ "$do_hosts" = "1" ] && dm_hosts_preload
 	t_obj "$p.Hosts"
 	dm_cache_get "$DM_CACHE/hosts_count"; n="${DM_CACHE_VAL:-0}"
 	t_leaf "$p.Hosts.HostNumberOfEntries" 0 xsd:unsignedInt
@@ -758,7 +831,7 @@ dm_emit_098() {
 	t_obj "InternetGatewayDevice.WANDevice.1.WANConnectionDevice"
 	t_obj "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1"
 	local base="InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1"
-	dm_wan_proto
+	[ "$do_wan" = "1" ] && dm_wan_proto
 	t_obj "$base.WANIPConnection"
 	t_obj "$base.WANPPPConnection"
 	t_leaf "$base.WANIPConnectionNumberOfEntries" 0 xsd:unsignedInt
@@ -806,26 +879,55 @@ dm_emit_098() {
 # --- Tree build and queries -------------------------------------------------
 
 dm_tree_build() { # 181|098
-	local f="$DM_CACHE/tree$1" tmp="$DM_CACHE/tree$1.tmp"
-	[ -f "$f" ] && return 0
-	dm_preload_base
+	local f tmp sc sf scope
+	# Keep scoped trees out of the full-tree cache so a later query in the
+	# same session never sees a tree built with different skips.
+	if [ -n "${DM_QUERY_PREFIX:-}" ]; then
+		f="$DM_CACHE/tree$1.scoped"
+		sf="$f.scope"
+		scope="${DM_QUERY_PREFIX}|${DM_QUERY_NL:-0}"
+		sc=""
+		[ -f "$sf" ] && IFS= read -r sc < "$sf" 2>/dev/null
+		[ -f "$f" ] && [ "$sc" = "$scope" ] && return 0
+	else
+		f="$DM_CACHE/tree$1"
+		[ -f "$f" ] && return 0
+	fi
+	tmp="$f.tmp.$$"
+	# nextLevel=1 only needs instance counts, not per-interface iw queries.
+	DM_SKIP_IW=0
+	DM_SKIP_ASSOC=0
+	if [ -n "${DM_QUERY_PREFIX:-}" ] && [ "${DM_QUERY_NL:-0}" = "1" ]; then
+		DM_SKIP_IW=1
+		DM_SKIP_ASSOC=1
+		case "$DM_QUERY_PREFIX" in
+			*AssociatedDevice*) DM_SKIP_IW=0; DM_SKIP_ASSOC=0 ;;
+		esac
+	fi
 	if [ "$1" = "181" ]; then
 		dm_emit_181 > "$tmp"
 	else
 		dm_emit_098 > "$tmp"
 	fi
 	mv "$tmp" "$f"
+	[ -n "${DM_QUERY_PREFIX:-}" ] && printf '%s\n' "$scope" > "$sf"
 }
 
 dm_tree_invalidate() {
-	rm -f "$DM_CACHE/tree181" "$DM_CACHE/tree098" 2>/dev/null
+	rm -f "$DM_CACHE/tree181" "$DM_CACHE/tree098" \
+		"$DM_CACHE/tree181.scoped" "$DM_CACHE/tree181.scoped.scope" \
+		"$DM_CACHE/tree098.scoped" "$DM_CACHE/tree098.scoped.scope" 2>/dev/null
 }
 
 # Check whether exact path exists in a tree; sets DM_TREE_LINE, returns 0.
 dm_tree_exact() { # root path
 	local root="$1" path="$2" f line
 	dm_tree_build "$root"
-	f="$DM_CACHE/tree$root"
+	if [ -n "${DM_QUERY_PREFIX:-}" ]; then
+		f="$DM_CACHE/tree$root.scoped"
+	else
+		f="$DM_CACHE/tree$root"
+	fi
 	DM_TREE_LINE=""
 	[ -f "$f" ] || return 1
 	while IFS= read -r line; do
@@ -840,7 +942,11 @@ dm_tree_exact() { # root path
 dm_tree_list() { # root prefix next_level(1|0)
 	local root="$1" prefix="$2" nl="$3" f
 	dm_tree_build "$root"
-	f="$DM_CACHE/tree$root"
+	if [ -n "${DM_QUERY_PREFIX:-}" ]; then
+		f="$DM_CACHE/tree$root.scoped"
+	else
+		f="$DM_CACHE/tree$root"
+	fi
 	awk -v p="$prefix" -v nl="$nl" '
 		BEGIN { plen = length(p) }
 		{

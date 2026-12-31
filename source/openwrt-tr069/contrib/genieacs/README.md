@@ -9,8 +9,10 @@ dashboard that uses `InternetGatewayDevice.*` paths.
   device is not a GPON/EPON ONT. Prevents hex-to-text mangling of MAC-derived
   serials such as `9CA2F47DD1B6`.
 - `virtual-parameters/IPTR069.js` — derives the TR-069 management IP from
-  `InternetGatewayDevice.ManagementServer.ConnectionRequestURL`, with the
-  legacy WAN/Device fallbacks kept.
+  `InternetGatewayDevice.ManagementServer.ConnectionRequestURL`, then WAN
+  PPPoE/IP `ExternalIPAddress`, then a non-loopback/non-LAN
+  `Device.IP.Interface`. It does not trust a preconfigured argument value, so
+  a stale LAN/PPPoE argument cannot override the advertised management URL.
 
 Import/update them in GenieACS (UI: Admin -> Virtual Parameters, or NBI
 `PUT /virtual_parameters/<name>` with the raw JavaScript as request body).

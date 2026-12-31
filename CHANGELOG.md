@@ -5,6 +5,23 @@ Semua perubahan penting pada proyek ini dicatat di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan
 versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-31
+
+### Fixed
+
+- Sinkronisasi paket TR-069 dari repo sumber `openwrt-tr069` (`0509a606`,
+  `61e01941`): optimasi `GetParameterNames` untuk WR840N (tree dibangun sesuai
+  prefix/nextLevel, preload hanya data yang dibutuhkan, menghindari `iw dev` /
+  `station dump` berlebihan, lookup netdev via ubus, parsing UCI dengan awk).
+  Mencegah sesi TR-069 melewati batas `cwmp.sessionTimeout` GenieACS yang
+  memicu fault `session_terminated`.
+- Perbarui `assets/tr069` (`usr/sbin/easycwmp`, `usr/share/tr069/datamodel.sh`,
+  `lib.sh`, `tree.sh`) beserta `assets/SHA256SUMS`.
+- Perbarui contoh GenieACS di `source/openwrt-tr069/contrib/genieacs/`:
+  `IPTR069.js` memakai `ConnectionRequestURL` sebagai sumber utama dengan
+  fallback WAN PPPoE/IP, dan default provision ikut me-refresh
+  `ManagementServer.ConnectionRequestURL`.
+
 ## [1.0.0] - 2026-12-31
 
 ### Added
