@@ -5,6 +5,22 @@ Semua perubahan penting pada proyek ini dicatat di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan
 versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2027-01-01
+
+### Fixed
+
+- `--restore-stock` tidak lagi menjalankan `mtd write` langsung dari OpenWrt
+  yang sedang berjalan (menghapus squashfs/rootfs aktif dan bisa membuat router
+  gagal boot). Restore sekarang memakai RAMFS `/lib/upgrade/stage2` lewat
+  `start-stop-daemon -S -b`, sama seperti mekanisme `sysupgrade` OpenWrt.
+- `--stock-conf` sekarang membangun partisi config TP-Link 64KB (header 16 byte,
+  magic `0x98765432`, checksum word-sum) dan menanamkannya bersama payload
+  firmware; setting minimum yang diterapkan: PPPoE, `PPPLCPEcho=3`/
+  `PPPLCPEchoRetry=5`, Remote Management `255.255.255.255`, `ForbidWanPing=0`,
+  DNS otomatis. Wireless tidak diubah.
+- Polling web stock setelah reboot memakai LAN IP dari config stock dan timeout
+  180 detik.
+
 ## [1.2.0] - 2027-01-01
 
 ### Added

@@ -115,7 +115,7 @@ sudo ./wr840n-installer --wan-port lan1        # paksa WAN lewat LAN1 (port WAN 
   --wan-port lan3 --vlan-wan 201 --vlan-tr069 202 --vlan-hotspot 203 \
   --hotspot-ssid Hotspot-Contoh --acs-url http://acs.example.test:7547
 sudo ./wr840n-installer --openwrt-only --wan-port lan1   # reapply config/TR-069
-sudo ./wr840n-installer --restore-stock --stock-conf ~/backup/conf.bin  # kembali ke firmware stock TP-Link
+sudo ./wr840n-installer --restore-stock --stock-conf ~/backup/conf.bin  # kembali ke stock TP-Link (RAMFS stage2 + config minimum)
 sudo ./wr840n-installer --non-interactive --config /path/config.json
 sudo ./wr840n-installer --reconfigure
 sudo ./wr840n-installer --iface enx00e04c3604a0 --backup-dir /path/backup
@@ -131,8 +131,10 @@ sudo ./wr840n-installer --iface enx00e04c3604a0 --backup-dir /path/backup
 - `--dry-run`: validasi asset + tampilkan konfigurasi yang akan dibuat, tanpa
   menyentuh router atau menyimpan config/credential.
 - `--restore-stock`: dari OpenWrt (via SSH LAN) tulis firmware stock TP-Link
-  original ke mtd1 `firmware`, reboot ke stock; `--stock-conf <conf.bin>`
-  memulihkan konfigurasi stock sebelumnya otomatis.
+  original dari **RAMFS stage2** (`/lib/upgrade/stage2`, mekanisme sysupgrade)
+  ke mtd1 `firmware`, lalu reboot ke stock; `--stock-conf <conf.bin>` menanam
+  partisi config 64KB berisi setting minimum (PPPoE, Echo 3/5, Remote Management
+  255.255.255.255, Ping WAN diizinkan, DNS otomatis) tanpa mengubah wireless.
 - `--openwrt-only`: lewati flash stock; terapkan ulang konfigurasi + TR-069 ke
   router yang sudah OpenWrt `192.168.1.1`. Pengaturan yang sudah tersimpan untuk
   router yang sama boleh dipakai; nilai yang belum ada akan ditanya/diisi.

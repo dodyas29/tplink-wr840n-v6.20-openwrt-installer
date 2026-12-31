@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 APP = "wr840n-installer"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 WIFI_SSID = "Openwrt-Bakung"
 HOTSPOT_SSID = "voucher@bms.id"
 DEFAULT_VLAN_WAN = 101
@@ -2066,6 +2066,126 @@ def detect_openwrt_host(iface=None):
     raise InstallerError("Router OpenWrt tidak ditemukan via SSH di jaringan LAN. Pastikan kabel Ethernet ke LAN router.")
 
 
+def _restore_xml_set_tag(block, tag, value, insert_close=None):
+    pat = re.compile(r"<" + re.escape(tag) + r"\b[^>]*>")
+    if pat.search(block):
+        return pat.sub(f"<{tag} val={value} />", block, count=1)
+    if insert_close and insert_close in block:
+        idx = block.rfind(insert_close)
+        line_start = block.rfind("\n", 0, idx) + 1
+        indent_match = re.match(r"[ \t]*", block[line_start:idx])
+        indent = indent_match.group(0) if indent_match else ""
+        return block[:idx] + f"<{tag} val={value} />\n{indent}" + block[idx:]
+    return block
+
+
+def patch_restore_stock_config_xml(xml):
+    """Patch config stock minimum: PPPoE tetap, Echo 3/5, Remote Mgmt 255.255.255.255,
+    ForbidWanPing=0, DNS otomatis; wireless tidak disentuh."""
+    if isinstance(xml, bytes):
+        xml = xml.decode("utf-8", "replace")
+    xml = str(xml)
+    if "</DslCpeConfig>" not in xml:
+        raise InstallerError("Struktur XML config stock tidak memiliki </DslCpeConfig>")
+    ppp_pat = re.compile(r"<WANPPPConnection\b[^>]*\binstance=1\b[^>]*>.*?</WANPPPConnection>", re.S)
+    pm = ppp_pat.search(xml)
+    if not pm:
+        raise InstallerError("Backup conf.bin tidak memiliki WANPPPConnection instance=1 (PPPoE)")
+    ppp = pm.group(0)
+    if not re.search(r"<Username\b[^>]*\bval=(?:\"[^\"]+\"|'[^']+'|[^\s/>]+)", ppp) or not re.search(
+        r"<Password\b[^>]*\bval=(?:\"[^\"]+\"|'[^']+'|[^\s/>]+)", ppp
+    ):
+        raise InstallerError("Backup conf.bin tidak memiliki kredensial PPPoE lengkap")
+    ppp = _restore_xml_set_tag(ppp, "PPPLCPEcho", "3", "</WANPPPConnection>")
+    ppp = _restore_xml_set_tag(ppp, "PPPLCPEchoRetry", "5", "</WANPPPConnection>")
+    ppp = _restore_xml_set_tag(ppp, "DNSServers", "0.0.0.0,0.0.0.0", "</WANPPPConnection>")
+    if re.search(r"<DNSOverrideAllowed\b[^>]*>", ppp):
+        ppp = _restore_xml_set_tag(ppp, "DNSOverrideAllowed", "0")
+    else:
+        ppp = re.sub(
+            r"(?m)^([ \t]*)(<DNSServers\b[^>]*>)",
+            lambda m: f"{m.group(1)}<DNSOverrideAllowed val=0 />\n{m.group(1)}{m.group(2)}",
+            ppp, count=1,
+        )
+    xml = xml[:pm.start()] + ppp + xml[pm.end():]
+
+    def patch_block(text, open_tag, close_tag, modifier):
+        pat = re.compile(r"<" + re.escape(open_tag) + r"\b[^>]*>.*?</" + re.escape(close_tag) + r">", re.S)
+        m = pat.search(text)
+        if not m:
+            return text, False
+        return text[:m.start()] + modifier(m.group(0)) + text[m.end():], True
+
+    def fix_net(block):
+        return _restore_xml_set_tag(block, "DNSServers", "0.0.0.0,0.0.0.0", "</X_TP_NetCfg>")
+    xml, _ = patch_block(xml, "X_TP_NetCfg", "X_TP_NetCfg", fix_net)
+
+    def fix_app(block):
+        block = re.sub(r"\s*<RemoteHost\b[^>]*>", "", block, flags=re.I)
+        block = re.sub(r"<remoteHost\b[^>]*>", "", block, flags=re.I)
+        def fix_http(http_block):
+            return _restore_xml_set_tag(http_block, "HttpRemoteEnabled", "1", "</HttpCfg>")
+        new_block, found = patch_block(block, "HttpCfg", "HttpCfg", fix_http)
+        if not found:
+            m = re.match(r"<X_TP_AppCfg\b[^>]*>", new_block)
+            if not m:
+                raise InstallerError("Struktur X_TP_AppCfg tidak ditemukan")
+            insert = "\n      <HttpCfg>\n        <HttpRemoteEnabled val=1 />\n      </HttpCfg>"
+            new_block = new_block[:m.end()] + insert + new_block[m.end():]
+        return new_block
+    xml, found_app = patch_block(xml, "X_TP_AppCfg", "X_TP_AppCfg", fix_app)
+    if not found_app:
+        raise InstallerError("Struktur X_TP_AppCfg tidak ditemukan")
+
+    def fix_stat(block):
+        def fix_ddos(ddos_block):
+            return _restore_xml_set_tag(ddos_block, "ForbidWanPing", "0", "</X_TP_DdosCfg>")
+        new_block, found = patch_block(block, "X_TP_DdosCfg", "X_TP_DdosCfg", fix_ddos)
+        if not found:
+            idx = new_block.rfind("</X_TP_StatCfg>")
+            insert = "      <X_TP_DdosCfg>\n        <ForbidWanPing val=0 />\n      </X_TP_DdosCfg>\n    "
+            new_block = new_block[:idx] + insert + new_block[idx:]
+        return new_block
+    xml, _ = patch_block(xml, "X_TP_StatCfg", "X_TP_StatCfg", fix_stat)
+    return xml
+
+
+def build_restore_stock_config_partition(xml, size=0x10000):
+    """Bangun partisi config TP-Link 64KB (header 16 byte + XML + NUL + 0xFF)."""
+    xml = patch_restore_stock_config_xml(xml)
+    body = xml.encode("utf-8")
+    length_field = len(body) + 1
+    total = 16 + length_field
+    if total > size:
+        raise InstallerError(f"Config XML terlalu panjang untuk partisi config 64KB ({total} byte)")
+    header_zero = struct.pack("<IIII", length_field, 0x98765432, 0, 0)
+    buf = header_zero + body + b"\x00"
+    words = (length_field + 16) // 4
+    word_sum = 0
+    for i in range(0, min(words * 4, len(buf)), 4):
+        chunk = buf[i:i + 4]
+        if len(chunk) < 4:
+            chunk = chunk.ljust(4, b"\x00")
+        word_sum = (word_sum + int.from_bytes(chunk, "little")) & 0xFFFFFFFF
+    checksum = (-word_sum) & 0xFFFFFFFF
+    header = struct.pack("<IIII", length_field, 0x98765432, checksum, 0)
+    out = bytearray(b"\xff" * size)
+    out[0:16] = header
+    out[16:16 + len(body)] = body
+    out[16 + len(body)] = 0
+    return bytes(out)
+
+
+def build_restore_stock_mtd1_image(payload, config_partition=None):
+    if len(payload) != 0x3D0000:
+        raise InstallerError("Payload firmware stock harus 0x3d0000 byte")
+    if config_partition is None:
+        return payload
+    if len(config_partition) != 0x10000:
+        raise InstallerError("Partisi config stock harus 64KB")
+    return payload + config_partition
+
+
 def run_restore_stock(args, cfg):
     verify_assets()
     asset = load_stock_asset()
@@ -2101,21 +2221,50 @@ def run_restore_stock(args, cfg):
         (backup_dir / "openwrt-config.tar.gz").write_bytes(r.stdout)
     except Exception as e:
         log(f"[!] Backup sysupgrade dilewati: {e}")
-    log(f"[*] Upload payload firmware stock {asset['payload_path'].name} ({asset['payload_size']} byte) ...")
-    ssh_cmd("cat > /tmp/stock-payload.bin", input_data=asset["payload"], timeout=120)
-    sha = ssh_text("sha256sum /tmp/stock-payload.bin | cut -d' ' -f1", timeout=15).strip()
-    if sha.lower() != asset["payload_sha256"]:
-        raise InstallerError("Verifikasi SHA-256 payload firmware stock di router gagal.")
-    log("[*] Menulis payload firmware stock ke partisi mtd1 'firmware' (offset flash 0x10000) ...")
-    out = ssh_text("mtd write /tmp/stock-payload.bin firmware; echo MTD_RC=$?", timeout=90)
-    if "MTD_RC=0" not in out:
-        raise InstallerError("mtd write gagal: " + out[-200:])
-    log("[*] mtd write sukses; router reboot ke firmware stock TP-Link ...")
+    conf_path = Path(args.stock_conf).expanduser() if getattr(args, "stock_conf", None) else None
+    conf_partition = None
+    restore_stock_host = STOCK_HOST
+    if conf_path:
+        if not conf_path.is_file():
+            raise InstallerError(f"File --stock-conf tidak ditemukan: {conf_path}")
+        log(f"[*] Menyiapkan partisi config stock + patch minimum dari {conf_path} ...")
+        stock_xml = decrypt_tplink_backup(conf_path.read_bytes())
+        try:
+            stock_profile = derive_stock_profile(parse_tplink_backup_config(stock_xml), cfg)
+            if stock_profile.get("lan_ip"):
+                restore_stock_host = stock_profile["lan_ip"]
+        except Exception:
+            restore_stock_host = STOCK_HOST
+        conf_partition = build_restore_stock_config_partition(stock_xml)
+    image_bytes = build_restore_stock_mtd1_image(asset["payload"], conf_partition)
+    image_sha = hashlib.sha256(image_bytes).hexdigest()
+    remote_image = "/tmp/stock-mtd1.bin"
+    log(f"[*] Upload image restore stock ({len(image_bytes)} byte, sha256 {image_sha[:16]}…) ...")
+    ssh_cmd(f"cat > {remote_image}", input_data=image_bytes, timeout=120)
+    sha = ssh_text(f"sha256sum {remote_image} | cut -d' ' -f1; wc -c < {remote_image}", timeout=15).strip().splitlines()
+    if not sha or sha[0].lower() != image_sha or (len(sha) > 1 and sha[1].strip() != str(len(image_bytes))):
+        raise InstallerError("Verifikasi SHA-256/ukuran image restore stock di router gagal.")
+    log("[*] Menyiapkan RAMFS stage2 OpenWrt (pivot root ke RAM) ...")
+    if "STAGE2_OK" not in ssh_text("test -x /lib/upgrade/stage2 && command -v mtd >/dev/null && echo STAGE2_OK", timeout=10, check=False):
+        raise InstallerError("stage2/mtd tidak tersedia di OpenWrt; restore dibatalkan")
+    wrapper = (
+        "#!/bin/sh\n"
+        f"exec /lib/upgrade/stage2 {remote_image} 'mtd -r write {remote_image} firmware' "
+        ">/tmp/stock-restore-stage2.log 2>&1\n"
+    )
+    launch_cmd = (
+        "cat > /tmp/stock-restore-stage2.sh <<'EOF_STAGE2'\n"
+        + wrapper
+        + "EOF_STAGE2\n"
+        "chmod 755 /tmp/stock-restore-stage2.sh; rm -f /tmp/stock-restore-stage2.log; "
+        "start-stop-daemon -S -b -x /tmp/stock-restore-stage2.sh; echo STAGE2_LAUNCHED"
+    )
     try:
-        ssh_cmd("sync; reboot", timeout=8, check=False)
+        ssh_cmd(launch_cmd, timeout=12, check=False)
     except Exception:
         pass
-    deadline = time.time() + 90
+    log("[*] stage2 RAMFS dimulai; menulis firmware stock dari RAM lalu reboot ...")
+    deadline = time.time() + 180
     stock_up = False
     while time.time() < deadline:
         time.sleep(3)
@@ -2124,23 +2273,16 @@ def run_restore_stock(args, cfg):
                 renew_dhcp_once(iface)
         except Exception:
             pass
-        if tcp_open(STOCK_HOST, 80, 1.0):
+        if tcp_open(restore_stock_host, 80, 1.0):
             stock_up = True
             break
     if not stock_up:
-        raise InstallerError("Router belum merespons di web stock 192.168.0.1. Cek kabel LAN/DHCP lalu buka http://192.168.0.1.")
-    log("[+] Firmware stock TP-Link aktif di 192.168.0.1")
-    conf_path = Path(args.stock_conf).expanduser() if getattr(args, "stock_conf", None) else None
-    if conf_path and conf_path.is_file():
-        log(f"[*] Restore konfigurasi stock dari {conf_path} ...")
-        stock_client = StockClient(STOCK_HOST, cfg.get("stock_username") or "admin", cfg.get("stock_password") or "admin")
-        try:
-            stock_client.restore_config(conf_path.read_bytes())
-            log("[+] conf.bin stock berhasil dikirim; router akan reboot dengan konfigurasi sebelumnya.")
-        except Exception as e:
-            log(f"[!] Restore conf.bin gagal: {e}. Pulihkan manual via http://192.168.0.1/main/backNRestore.htm")
+        raise InstallerError(f"Router belum merespons di web stock {restore_stock_host} setelah 180 dtk. Periksa kabel LAN/DHCP lalu buka http://{restore_stock_host}.")
+    log(f"[+] Firmware stock TP-Link aktif di {restore_stock_host}")
+    if conf_partition is not None:
+        log("[+] Konfigurasi minimum (PPPoE, Echo 3/5, Remote Management 255.255.255.255, Ping WAN, DNS otomatis) sudah ditanam; wireless tidak diubah.")
     else:
-        log("[*] Selesai. Untuk memulihkan PPPoE/WiFi, buka http://192.168.0.1 lalu restore file conf.bin (--stock-conf <file> untuk otomatis).")
+        log(f"[*] Selesai. Untuk memulihkan PPPoE/WiFi, buka http://{restore_stock_host} lalu restore file conf.bin (--stock-conf <file> untuk otomatis).")
     log(f"[+] Backup config OpenWrt: {backup_dir}")
 
 

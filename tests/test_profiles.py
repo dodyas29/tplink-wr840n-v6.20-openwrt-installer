@@ -4,6 +4,7 @@ import io
 import json
 import os
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -248,6 +249,73 @@ class ProfileTests(unittest.TestCase):
             self.assertIn("PORT=2", led)
             mode = tar.getmember("usr/sbin/easycwmpd").mode & 0o777
             self.assertEqual(mode, 0o755)
+
+
+    def test_restore_stock_minimal_config_partition(self):
+        sample_xml = """<?xml version="1.0"?>
+<DslCpeConfig>
+  <InternetGatewayDevice>
+    <X_TP_NetCfg>
+      <DNSServers val=1.1.1.1,8.8.8.8 />
+      <DNSifAliasName val=ewan_pppoe />
+    </X_TP_NetCfg>
+    <X_TP_AppCfg>
+      <HttpCfg>
+        <HttpRemoteEnabled val=0 />
+      </HttpCfg>
+      <RemoteHost val=1.2.3.4 />
+    </X_TP_AppCfg>
+    <WANDevice instance=1 >
+      <WANConnectionDevice instance=1 >
+        <WANPPPConnection instance=1 >
+          <Enable val=1 />
+          <Username val=Meilya />
+          <Password val=290691dd />
+          <DNSServers val=1.1.1.1,8.8.8.8 />
+          <PPPLCPEcho val=2 />
+          <PPPLCPEchoRetry val=3 />
+        </WANPPPConnection>
+      </WANConnectionDevice>
+    </WANDevice>
+    <X_TP_StatCfg>
+      <X_TP_DdosCfg>
+        <ForbidWanPing val=1 />
+      </X_TP_DdosCfg>
+    </X_TP_StatCfg>
+    <LANDevice instance=1 >
+      <LAN_WLAN>
+        <SSID val=TP-Link_C946 />
+      </LAN_WLAN>
+    </LANDevice>
+  </InternetGatewayDevice>
+</DslCpeConfig>
+"""
+        patched = inst.patch_restore_stock_config_xml(sample_xml)
+        self.assertIn("<PPPLCPEcho val=3 />", patched)
+        self.assertIn("<PPPLCPEchoRetry val=5 />", patched)
+        self.assertIn("<HttpRemoteEnabled val=1 />", patched)
+        self.assertNotIn("<RemoteHost", patched)
+        self.assertIn("<ForbidWanPing val=0 />", patched)
+        self.assertIn("<DNSOverrideAllowed val=0 />", patched)
+        self.assertIn("<DNSServers val=0.0.0.0,0.0.0.0 />", patched)
+        self.assertIn("<Username val=Meilya />", patched)
+        self.assertIn("<SSID val=TP-Link_C946 />", patched)
+        part = inst.build_restore_stock_config_partition(patched)
+        self.assertEqual(len(part), 0x10000)
+        length, magic, checksum, _ = struct.unpack("<4I", part[:16])
+        self.assertEqual(magic, 0x98765432)
+        self.assertEqual(length, len(patched.encode("utf-8")) + 1)
+        words = (length + 16) // 4
+        total = sum(int.from_bytes(part[i:i + 4], "little") for i in range(0, min(words * 4, len(part)), 4)) & 0xFFFFFFFF
+        self.assertEqual(total, 0)
+
+    def test_restore_stock_image_combine(self):
+        payload = b"\x03\x00\x00\x00" + b"\xff" * (0x3D0000 - 4)
+        part = b"\xff" * 0x10000
+        img = inst.build_restore_stock_mtd1_image(payload, part)
+        self.assertEqual(len(img), 0x3E0000)
+        self.assertEqual(img[:0x3D0000], payload)
+        self.assertEqual(img[0x3D0000:], part)
 
     def test_prompt_wan_port_always_asks_and_accepts_default(self):
         buf = io.StringIO()
