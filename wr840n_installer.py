@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 APP = "wr840n-installer"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 WIFI_SSID = "Openwrt-Bakung"
 HOTSPOT_SSID = "voucher@bms.id"
 DEFAULT_VLAN_WAN = 101
@@ -34,9 +34,12 @@ TEMPLATES = ASSETS / "templates"
 TR069_ASSETS = ASSETS / "tr069"
 FIRMWARE_FILE = ASSETS / "firmware" / "openwrt-ramips-mt76x8-tplink_tl-wr840n-v6.2-squashfs-sysupgrade.bin"
 EXPECTED_FIRMWARE_SHA256 = "e6dc53ad1aeef29882ceadee057b3268e2c6fec3c277b9811900a9e7e0815a92"
+STOCK_FIRMWARE_DIR = ASSETS / "stock-firmware"
+STOCK_FIRMWARE_MANIFEST = STOCK_FIRMWARE_DIR / "manifest.json"
 
 STOCK_HOST = "192.168.0.1"
 OPENWRT_HOST = "192.168.1.1"
+ACTIVE_OPENWRT_HOST = OPENWRT_HOST
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / APP / "config.json"
 DEFAULT_BACKUP_BASE = Path.home() / "wr840n-installer-backups"
 
@@ -1398,6 +1401,28 @@ class StockClient:
         except (socket.timeout, TimeoutError, http.client.HTTPException, OSError):
             pass
 
+    def restore_config(self, conf_bytes):
+        boundary = "----wr840nconf" + hashlib.md5(os.urandom(16)).hexdigest()
+        pre = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="filename"; filename="conf.bin"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("utf-8")
+        body = pre + conf_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        status, data = self.request(
+            "POST",
+            "/cgi/confup",
+            body=body,
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Referer": f"http://{self.host}/main/backNRestore.htm",
+            },
+            timeout=60,
+        )
+        if status != 200:
+            raise InstallerError(f"Restore conf.bin ditolak stock (HTTP {status}): {data[:160]!r}")
+        return True
+
 
 def iface_ipv4(iface):
     out = run_cmd(["ip", "-4", "-o", "addr", "show", "dev", iface], timeout=5).stdout.decode("utf-8", errors="replace")
@@ -1510,7 +1535,7 @@ def tcp_open(host, port, timeout=1.0):
 
 
 def http_status_path(path, timeout=5):
-    conn = http.client.HTTPConnection(OPENWRT_HOST, 80, timeout=timeout)
+    conn = http.client.HTTPConnection(ACTIVE_OPENWRT_HOST, 80, timeout=timeout)
     try:
         conn.request("GET", path)
         resp = conn.getresponse()
@@ -1594,7 +1619,7 @@ def ensure_subnet(iface, prefix, timeout=45):
 
 
 def ssh_cmd(command, input_data=None, timeout=30, check=True):
-    cmd = ["ssh"] + SSH_OPTS + [f"root@{OPENWRT_HOST}", command]
+    cmd = ["ssh"] + SSH_OPTS + [f"root@{ACTIVE_OPENWRT_HOST}", command]
     try:
         r = subprocess.run(cmd, input=input_data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -1684,18 +1709,24 @@ def backup_openwrt(base):
     return bd, mac
 
 
-def wait_for_lan_reconnect(iface, timeout=45):
+def wait_for_lan_reconnect(iface, timeout=45, host=None):
+    global ACTIVE_OPENWRT_HOST
+    target_host = host or ACTIVE_OPENWRT_HOST
+    prefix = ".".join(target_host.split(".")[:3]) + "."
     deadline = time.time() + timeout
     last_renew = 0
     while time.time() < deadline:
         if iface_carrier(iface):
-            if not any(ip.startswith("192.168.1.") for ip in iface_ipv4(iface)) and time.time() - last_renew > 10:
+            ips = iface_ipv4(iface)
+            if not any(ip.startswith(prefix) for ip in ips) and time.time() - last_renew > 5:
                 renew_dhcp_once(iface)
                 last_renew = time.time()
-            if any(ip.startswith("192.168.1.") for ip in iface_ipv4(iface)) and ssh_ready():
-                return
+            if any(ip.startswith(prefix) for ip in ips) and tcp_open(target_host, 22, 1.0):
+                ACTIVE_OPENWRT_HOST = target_host
+                if ssh_ready():
+                    return
         time.sleep(2)
-    raise InstallerError("Koneksi LAN ke OpenWrt tidak kembali setelah pindah kabel.")
+    raise InstallerError(f"Koneksi LAN ke OpenWrt ({target_host}) tidak kembali setelah perubahan jaringan.")
 
 
 def deploy_config(iface, port_name, cfg, profile=None):
@@ -1725,7 +1756,8 @@ def deploy_config(iface, port_name, cfg, profile=None):
     except Exception:
         pass
     time.sleep(2)
-    wait_for_lan_reconnect(iface, timeout=45)
+    new_host = (profile or {}).get("lan_ip") or ACTIVE_OPENWRT_HOST
+    wait_for_lan_reconnect(iface, timeout=60, host=new_host)
     ssh_cmd(
         "/etc/init.d/system reload >/dev/null 2>&1 || true; "
         "/etc/init.d/led restart >/dev/null 2>&1 || true; "
@@ -1969,6 +2001,135 @@ def run_install(args, cfg, port_name):
     log("Password/kredensial tersimpan di config lokal (0600), tidak di repo.")
 
 
+def load_stock_asset():
+    manifest = {}
+    if STOCK_FIRMWARE_MANIFEST.is_file():
+        manifest = json.loads(STOCK_FIRMWARE_MANIFEST.read_text(encoding="utf-8"))
+    name = manifest.get("name") or "wr840n-v6.2-stock-eu-0.9.1-4.16-180614.bin"
+    path = STOCK_FIRMWARE_DIR / name
+    if not path.is_file():
+        raise InstallerError(f"Firmware stock tidak ditemukan: {path}")
+    digest = sha256_file(path)
+    expected = manifest.get("image_sha256")
+    if expected and digest != expected:
+        raise InstallerError("SHA256 firmware stock tidak cocok dengan manifest.")
+    data = path.read_bytes()
+    if expected and len(data) != int(manifest.get("image_size") or len(data)):
+        raise InstallerError("Ukuran firmware stock tidak cocok dengan manifest.")
+    return {"path": path, "data": data, "sha256": digest, "size": len(data), "manifest": manifest}
+
+
+def detect_openwrt_host(iface=None):
+    candidates = []
+    if iface:
+        out = run_cmd(["ip", "route", "show", "dev", iface], timeout=5).stdout.decode("utf-8", "replace")
+        for line in out.splitlines():
+            m = re.search(r"\bdefault via ([0-9.]+)", line)
+            if m:
+                candidates.append(m.group(1))
+        out = run_cmd(["ip", "-4", "-o", "addr", "show", "dev", iface], timeout=5).stdout.decode("utf-8", "replace")
+        for m in re.finditer(r"inet ([0-9.]+)/", out):
+            parts = m.group(1).split(".")
+            candidates.append(".".join(parts[:3] + ["1"]))
+    candidates.extend([OPENWRT_HOST, STOCK_HOST])
+    seen = []
+    for host in candidates:
+        if host in seen:
+            continue
+        seen.append(host)
+        if not tcp_open(host, 22, 1.0):
+            continue
+        global ACTIVE_OPENWRT_HOST
+        old = ACTIVE_OPENWRT_HOST
+        ACTIVE_OPENWRT_HOST = host
+        try:
+            rel = ssh_text("cat /etc/openwrt_release", timeout=8, check=False)
+        except Exception:
+            rel = ""
+        if "OpenWrt" in rel:
+            return host
+        ACTIVE_OPENWRT_HOST = old
+    raise InstallerError("Router OpenWrt tidak ditemukan via SSH di jaringan LAN. Pastikan kabel Ethernet ke LAN router.")
+
+
+def run_restore_stock(args, cfg):
+    verify_assets()
+    asset = load_stock_asset()
+    iface = detect_interface(args.iface, target="openwrt")
+    host = detect_openwrt_host(iface)
+    log(f"[*] OpenWrt terdeteksi di {host}; memeriksa board & partisi ...")
+    board = ssh_text("cat /tmp/sysinfo/board_name 2>/dev/null", timeout=10, check=False).strip()
+    if board not in ("tplink,tl-wr840n-v6.2", "tl-wr840n-v6.2"):
+        raise InstallerError(f"Board tidak didukung untuk restore stock: {board or 'tidak diketahui'}")
+    mtd_raw = ssh_text("cat /proc/mtd", timeout=10)
+    mtd = {}
+    for line in mtd_raw.splitlines():
+        m = re.match(r'(mtd\d+):\s+([0-9a-fA-F]+)\s+[0-9a-fA-F]+\s+"([^"]+)"', line.strip())
+        if m:
+            mtd[m.group(3)] = int(m.group(2), 16)
+    if "firmware" not in mtd:
+        raise InstallerError("Partisi mtd 'firmware' tidak ditemukan.")
+    if asset["size"] > mtd["firmware"]:
+        raise InstallerError(f"Firmware stock ({asset['size']}) lebih besar dari partisi firmware ({mtd['firmware']}).")
+    if "boot" not in mtd or "factory" not in mtd:
+        raise InstallerError("Layout mtd tidak dikenali (boot/factory tidak ditemukan).")
+    base = Path(args.backup_dir).expanduser() if args.backup_dir else DEFAULT_BACKUP_BASE
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_dir = base / f"{stamp}-{board.split(',')[-1]}-openwrt-before-stock"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(backup_dir, 0o700)
+    except OSError:
+        pass
+    log(f"[*] Backup konfigurasi OpenWrt -> {backup_dir}")
+    try:
+        r = ssh_cmd("sysupgrade -b /tmp/bms-restore.tar.gz >/dev/null 2>&1 && cat /tmp/bms-restore.tar.gz; rm -f /tmp/bms-restore.tar.gz", timeout=30)
+        (backup_dir / "openwrt-config.tar.gz").write_bytes(r.stdout)
+    except Exception as e:
+        log(f"[!] Backup sysupgrade dilewati: {e}")
+    log(f"[*] Upload firmware stock {asset['path'].name} ({asset['size']} byte) ...")
+    ssh_cmd("cat > /tmp/stock-fw.bin", input_data=asset["data"], timeout=120)
+    sha = ssh_text("sha256sum /tmp/stock-fw.bin | cut -d' ' -f1", timeout=15).strip()
+    if sha.lower() != asset["sha256"]:
+        raise InstallerError("Verifikasi SHA-256 firmware stock di router gagal.")
+    log("[*] Menulis firmware stock ke partisi mtd1 'firmware' ...")
+    out = ssh_text("mtd write /tmp/stock-fw.bin firmware; echo MTD_RC=$?", timeout=90)
+    if "MTD_RC=0" not in out:
+        raise InstallerError("mtd write gagal: " + out[-200:])
+    log("[*] mtd write sukses; router reboot ke firmware stock TP-Link ...")
+    try:
+        ssh_cmd("sync; reboot", timeout=8, check=False)
+    except Exception:
+        pass
+    deadline = time.time() + 90
+    stock_up = False
+    while time.time() < deadline:
+        time.sleep(3)
+        try:
+            if iface:
+                renew_dhcp_once(iface)
+        except Exception:
+            pass
+        if tcp_open(STOCK_HOST, 80, 1.0):
+            stock_up = True
+            break
+    if not stock_up:
+        raise InstallerError("Router belum merespons di web stock 192.168.0.1. Cek kabel LAN/DHCP lalu buka http://192.168.0.1.")
+    log("[+] Firmware stock TP-Link aktif di 192.168.0.1")
+    conf_path = Path(args.stock_conf).expanduser() if getattr(args, "stock_conf", None) else None
+    if conf_path and conf_path.is_file():
+        log(f"[*] Restore konfigurasi stock dari {conf_path} ...")
+        stock_client = StockClient(STOCK_HOST, cfg.get("stock_username") or "admin", cfg.get("stock_password") or "admin")
+        try:
+            stock_client.restore_config(conf_path.read_bytes())
+            log("[+] conf.bin stock berhasil dikirim; router akan reboot dengan konfigurasi sebelumnya.")
+        except Exception as e:
+            log(f"[!] Restore conf.bin gagal: {e}. Pulihkan manual via http://192.168.0.1/main/backNRestore.htm")
+    else:
+        log("[*] Selesai. Untuk memulihkan PPPoE/WiFi, buka http://192.168.0.1 lalu restore file conf.bin (--stock-conf <file> untuk otomatis).")
+    log(f"[+] Backup config OpenWrt: {backup_dir}")
+
+
 def run_apply_openwrt(args, cfg, port_name):
     verify_assets()
     iface = detect_interface(args.iface, target="openwrt")
@@ -2023,6 +2184,8 @@ def build_parser():
     p.add_argument("--acs-username", help="Username CWMP ACS")
     p.add_argument("--acs-password", help="Password CWMP ACS")
     p.add_argument("--openwrt-only", action="store_true", help="Lewati flash; terapkan ulang konfigurasi/TR-069 ke router yang sudah OpenWrt")
+    p.add_argument("--restore-stock", action="store_true", help="Kembalikan router OpenWrt ke firmware stock TP-Link original (via SSH LAN)")
+    p.add_argument("--stock-conf", help="File conf.bin backup stock untuk dipulihkan otomatis setelah restore stock")
     p.add_argument("--iface", help="Interface Ethernet PC yang terhubung ke router stock")
     p.add_argument("--config", default=str(DEFAULT_CONFIG_PATH), help="Path config lokal")
     p.add_argument("--backup-dir", help="Direktori dasar backup")
@@ -2060,6 +2223,9 @@ def main(argv=None):
             raise InstallerError("Jalankan dengan sudo/root untuk mengubah jaringan dan flash.")
         cfg_path = Path(args.config).expanduser()
         cfg = load_config(cfg_path)
+        if args.restore_stock:
+            run_restore_stock(args, cfg)
+            return 0
         changed = apply_cli_settings(args, cfg)
         stock_install = not args.openwrt_only
         if stock_install:

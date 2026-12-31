@@ -115,6 +115,7 @@ sudo ./wr840n-installer --wan-port lan1        # paksa WAN lewat LAN1 (port WAN 
   --wan-port lan3 --vlan-wan 201 --vlan-tr069 202 --vlan-hotspot 203 \
   --hotspot-ssid Hotspot-Contoh --acs-url http://acs.example.test:7547
 sudo ./wr840n-installer --openwrt-only --wan-port lan1   # reapply config/TR-069
+sudo ./wr840n-installer --restore-stock --stock-conf ~/backup/conf.bin  # kembali ke firmware stock TP-Link
 sudo ./wr840n-installer --non-interactive --config /path/config.json
 sudo ./wr840n-installer --reconfigure
 sudo ./wr840n-installer --iface enx00e04c3604a0 --backup-dir /path/backup
@@ -129,6 +130,9 @@ sudo ./wr840n-installer --iface enx00e04c3604a0 --backup-dir /path/backup
   `--acs-password` opsional (bisa lewat config).
 - `--dry-run`: validasi asset + tampilkan konfigurasi yang akan dibuat, tanpa
   menyentuh router atau menyimpan config/credential.
+- `--restore-stock`: dari OpenWrt (via SSH LAN) tulis firmware stock TP-Link
+  original ke mtd1 `firmware`, reboot ke stock; `--stock-conf <conf.bin>`
+  memulihkan konfigurasi stock sebelumnya otomatis.
 - `--openwrt-only`: lewati flash stock; terapkan ulang konfigurasi + TR-069 ke
   router yang sudah OpenWrt `192.168.1.1`. Pengaturan yang sudah tersimpan untuk
   router yang sama boleh dipakai; nilai yang belum ada akan ditanya/diisi.

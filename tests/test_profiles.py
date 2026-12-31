@@ -205,6 +205,10 @@ class ProfileTests(unittest.TestCase):
     def test_assets_manifest(self):
         inst.verify_assets()
         self.assertEqual(inst.sha256_file(inst.FIRMWARE_FILE), inst.EXPECTED_FIRMWARE_SHA256)
+        stock = inst.load_stock_asset()
+        self.assertEqual(stock["manifest"]["name"], inst.STOCK_FIRMWARE_DIR.joinpath(stock["manifest"]["name"]).name)
+        self.assertLessEqual(stock["size"], 0x3e0000)
+        self.assertEqual(stock["sha256"], stock["manifest"]["image_sha256"])
 
     def test_bundle(self):
         cfg = sample_cfg()

@@ -1,0 +1,14 @@
+{
+  "name": "wr840n-v6.2-stock-eu-0.9.1-4.16-180614.bin",
+  "version": "0.9.1 4.16 v0001.0 Build 180614 Rel.40494n",
+  "model": "TL-WR840N v6.2 (EU)",
+  "source_url": "https://static.tp-link.com/2018/201808/20180821/TL-WR840N(EU)_V6.20_180614.zip",
+  "source_zip_sha256": "3faa4cb58bed3ce0172214126fcdce83e21b64f872660f13ae3693d72aec8667",
+  "original_file": "TL-WR840Nv6_EU_0.9.1_4.16_up_boot[180614-rel40494].bin",
+  "original_sha256": "2965ea049d7d75ff92495c87d47faba93515adb1cff3e5d4a81f7bcfaf5e7e2e",
+  "original_size": 4063744,
+  "image_sha256": "f4f5330aa29f5a7d0093d8be0af414e629e4443597b63434c9bea2deb1c15c34",
+  "image_size": 4063232,
+  "mtd1_size": 4063232,
+  "note": "512 byte padding 0xFF di akhir file asli dipotong agar sesuai partisi mtd1 (0x3e0000)."
+}

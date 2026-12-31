@@ -5,6 +5,18 @@ Semua perubahan penting pada proyek ini dicatat di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan
 versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2027-01-01
+
+### Added
+
+- Mode `--restore-stock` untuk mengembalikan router OpenWrt ke firmware stock
+  original TP-Link TL-WR840N v6.2 (EU 0.9.1 4.16 Build 180614) via SSH LAN:
+  backup config OpenWrt, tulis firmware stock ke mtd1 `firmware` (boot/factory
+  tidak disentuh), reboot, lalu opsional restore `conf.bin` (`--stock-conf`).
+- Aset `assets/stock-firmware/` + manifest SHA-256.
+- Host SSH dinamis setelah deploy config (LAN IP mengikuti stock) dan
+  `--openwrt-only` membaca konfigurasi UCI berjalan.
+
 ## [1.1.0] - 2027-01-01
 
 ### Changed

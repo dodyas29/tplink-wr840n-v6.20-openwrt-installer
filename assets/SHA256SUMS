@@ -22,3 +22,5 @@ c899ca41366db4db371b8620c6fc0a62744bdd89b2c89d0867e2270d2dda59c8  tr069/usr/shar
 5cc8830f87df485be9c83085c4b7db6a557e228f211fe422fd7e62ddeee4a506  tr069/usr/share/tr069/set.sh
 9174626571f59a1bb47b12e621ed438b11d40968bd74c12b613ab0644e4a4865  tr069/usr/share/tr069/tree.sh
 ed055ceb34c6ef846d45d7b06332598e63fdefa630af45c8baef9eee24ca7cef  tr069/www/luci-static/resources/view/tr069/status.js
+444bad88e6eed2a3b55da2a9303e4463dface15a6d2e3cf662539bd741400c4b  stock-firmware/manifest.json
+f4f5330aa29f5a7d0093d8be0af414e629e4443597b63434c9bea2deb1c15c34  stock-firmware/wr840n-v6.2-stock-eu-0.9.1-4.16-180614.bin
