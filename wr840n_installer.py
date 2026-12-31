@@ -2024,6 +2024,8 @@ def load_stock_asset():
     payload_sha = sha256_file(payload_path)
     if manifest.get("payload_sha256") and payload_sha != manifest["payload_sha256"]:
         raise InstallerError("SHA256 payload firmware stock tidak cocok dengan manifest.")
+    if len(payload) != 0x3D0000 or payload != data[0x10000:] or payload[:4] != b"\x03\x00\x00\x00":
+        raise InstallerError("Payload firmware stock tidak valid: harus image[0x10000:] (0x3d0000 byte) berheader TP-Link di awal.")
     return {
         "path": path, "data": data, "sha256": digest, "size": len(data),
         "payload_path": payload_path, "payload": payload, "payload_sha256": payload_sha, "payload_size": len(payload),

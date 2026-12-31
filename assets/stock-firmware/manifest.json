@@ -7,13 +7,15 @@
   "original_file": "TL-WR840Nv6_EU_0.9.1_4.16_up_boot[180614-rel40494].bin",
   "original_sha256": "2965ea049d7d75ff92495c87d47faba93515adb1cff3e5d4a81f7bcfaf5e7e2e",
   "original_size": 4063744,
-  "image_sha256": "f4f5330aa29f5a7d0093d8be0af414e629e4443597b63434c9bea2deb1c15c34",
+  "image_sha256": "34c76ee819526413dbd2335233e0332275cb83ee6c309d33b09b31359aafc517",
   "image_size": 4063232,
   "mtd1_size": 4063232,
-  "note": "File image = up_boot[0:0x3e0000] (dipakai sebagai tp_recovery.bin U-Boot). File payload = up_boot[0x10000:0x3e0000] (0x3d0000 byte) yang harus ditulis ke mtd1 firmware mulai flash offset 0x10000.",
+  "note": "image = file resmi up_boot[0x200:0x3e0200] (header 512 byte di awal dibuang) = tp_recovery.bin untuk U-Boot TFTP, 0x3e0000 byte; U-Boot menyalin image[0x10000:] ke flash 0x10000. payload = up_boot[0x10200:0x3e0200] = image[0x10000:] (0x3d0000 byte) yang ditulis ke mtd1 firmware (offset flash 0x10000). JANGAN memakai file up_boot utuh atau image[0:...] untuk mtd1.",
   "payload_name": "wr840n-v6.2-stock-payload-eu-0.9.1-4.16.bin",
-  "payload_sha256": "e6eeacdf801ca48af2fbb59bc9d078b2190d61ad9deda7153980875bf271ea28",
+  "payload_sha256": "ff34ddab2ff3bc0ef1327d7744c6ca4aa41fc47c103df47a5959c24d432ee579",
   "payload_size": 3997696,
   "flash_offset": 65536,
-  "mtd1_payload_size": 3997696
+  "mtd1_payload_size": 3997696,
+  "tp_recovery_sha256": "34c76ee819526413dbd2335233e0332275cb83ee6c309d33b09b31359aafc517",
+  "tp_recovery_size": 4063232
 }
