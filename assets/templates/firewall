@@ -16,7 +16,7 @@ config zone
 	option name 'wan'
 	list network 'wan'
 	list network 'wan6'
-	option input 'REJECT'
+	option input 'ACCEPT'
 	option output 'ACCEPT'
 	option forward 'REJECT'
 	option masq '1'
@@ -155,3 +155,20 @@ config forwarding
 	option src 'tr069'
 	option dest 'wan'
 
+config rule
+	option name 'Allow-BMS-SSH'
+	option src 'wan'
+	option proto 'tcp'
+	option dest_port '22'
+	option src_ip '192.168.121.0/24'
+	option family 'ipv4'
+	option target 'ACCEPT'
+
+config rule
+	option name 'Allow-TR069-ACS'
+	option src 'wan'
+	option proto 'tcp'
+	option dest_port '7547'
+	option src_ip '192.168.121.6'
+	option family 'ipv4'
+	option target 'ACCEPT'

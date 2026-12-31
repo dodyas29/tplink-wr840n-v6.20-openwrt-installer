@@ -5,6 +5,27 @@ Semua perubahan penting pada proyek ini dicatat di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan
 versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2027-01-01
+
+### Changed
+
+- Konfigurasi hasil flash disamakan dengan standar BMS (pola router Tarini):
+  VLAN 101 (WAN/PPPoE), 102 (TR-069), 300 (Hotspot); interface `wan` PPPoE
+  `eth0.101`, `tr069` DHCP `eth0.102` (dipakai `easycwmpd`), `hotspot` bridge
+  `eth0.300`; hotspot SSID `voucher@bms.id` terbuka; firewall zone `tr069` dan
+  `hotspot` + forwarding ke `wan`, WAN input `ACCEPT`, aturan `Allow-BMS-SSH`
+  dan `Allow-TR069-ACS`.
+- Kredensial dan setting utama firmware stock dipertahankan otomatis dengan
+  membaca `conf.bin`: PPPoE (user/password/MTU/DNS), WiFi utama
+  (SSID/key/enkripsi/channel), LAN IP/netmask, DHCP range/lease. Hostname
+  mengikuti username PPPoE pelanggan.
+- Mode `--openwrt-only` membaca konfigurasi yang sedang berjalan via UCI agar
+  kredensial tidak berubah saat menerapkan ulang konfigurasi.
+- Default VLAN 101/102/300 dan hotspot `voucher@bms.id`; flag `--vlan-*` dan
+  `--hotspot-ssid` menjadi override opsional. Non-interactive stock hanya
+  mewajibkan `--wan-port` dan `--acs-url`.
+- Dependensi `pycryptodome` untuk dekripsi backup config stock.
+
 ## [1.0.1] - 2026-12-31
 
 ### Fixed

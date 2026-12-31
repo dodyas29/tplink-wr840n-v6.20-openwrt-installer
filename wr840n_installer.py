@@ -3,6 +3,7 @@ import argparse
 import base64
 import getpass
 import hashlib
+import html
 import http.client
 import io
 import json
@@ -21,8 +22,12 @@ import time
 from pathlib import Path
 
 APP = "wr840n-installer"
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 WIFI_SSID = "Openwrt-Bakung"
+HOTSPOT_SSID = "voucher@bms.id"
+DEFAULT_VLAN_WAN = 101
+DEFAULT_VLAN_TR069 = 102
+DEFAULT_VLAN_HOTSPOT = 300
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
 TEMPLATES = ASSETS / "templates"
@@ -53,11 +58,11 @@ WAN_ORDER = ["wan", "lan1", "lan2", "lan3", "lan4"]
 
 DEFAULT_CONFIG = {
     "wan_port": None,
-    "vlan_wan": None,
-    "vlan_tr069": None,
-    "vlan_hotspot": None,
+    "vlan_wan": DEFAULT_VLAN_WAN,
+    "vlan_tr069": DEFAULT_VLAN_TR069,
+    "vlan_hotspot": DEFAULT_VLAN_HOTSPOT,
     "wifi_ssid": WIFI_SSID,
-    "hotspot_ssid": "",
+    "hotspot_ssid": HOTSPOT_SSID,
     "acs_url": "",
     "acs_username": "",
     "acs_password": "",
@@ -173,9 +178,400 @@ def validate_acs_url(value):
     return value
 
 
-def generate_network(port_name, cfg):
+def valid_ipv4(value):
+    parts = str(value or "").split(".")
+    if len(parts) != 4:
+        return False
+    return all(part.isdigit() and 0 <= int(part) <= 255 for part in parts)
+
+
+def parse_ipv4_last(value):
+    if not valid_ipv4(value):
+        return None
+    return int(value.split(".")[-1])
+
+
+def normalize_lease(value):
+    raw = (value or "").strip().lower()
+    if not raw:
+        return ""
+    if re.fullmatch(r"\d+[smhdw]", raw):
+        return raw
+    if not raw.isdigit():
+        # TP-Link XML kadang menyimpan detik (mis. 7200) atau menit
+        m = re.fullmatch(r"(\d+)\s*(s|sec|secs|m|min|mins|h|hour|hours)?", raw)
+        if not m:
+            return ""
+        raw = m.group(1)
+    number = int(raw)
+    if number <= 0:
+        return ""
+    if number >= 3600 and number % 3600 == 0:
+        return f"{number // 3600}h"
+    if number >= 60 and number % 60 == 0:
+        return f"{number // 60}m"
+    return f"{number}s"
+
+
+def find_wifi_key(wlan):
+    candidates = []
+    for key, value in (wlan or {}).items():
+        if str(key).startswith("__") or not isinstance(value, str) or not value.strip():
+            continue
+        kl = str(key).lower()
+        if "passphrase" in kl or "presharedkey" in kl or kl.endswith("psk") or "wpapsk" in kl or "keypassphrase" in kl:
+            if "mode" in kl or "number" in kl or "entry" in kl:
+                continue
+            candidates.append((0 if "passphrase" in kl else 1, key, value.strip()))
+    candidates.sort()
+    return candidates[0][2] if candidates else ""
+
+
+# ---------------------------------------------------------------------------
+# Backup config stock TP-Link (conf.bin) decrypt + parser
+# ---------------------------------------------------------------------------
+
+def _lztp_uncompress(src):
+    if len(src) < 5:
+        return None
+    max_size = 4 * 1024 * 1024
+    for size_endian in (">I", "<I"):
+        size = struct.unpack_from(size_endian, src, 0)[0]
+        if not (0 < size <= max_size):
+            continue
+        for bit_endian in ("<H", ">H"):
+            block16_countdown = 0
+            block16_dict_bits = 0
+            s_p = 5
+
+            def get_bit():
+                nonlocal block16_countdown, block16_dict_bits, s_p
+                if block16_countdown:
+                    block16_countdown -= 1
+                else:
+                    if s_p + 2 > len(src):
+                        raise ValueError("eof")
+                    block16_dict_bits = struct.unpack_from(bit_endian, src, s_p)[0]
+                    s_p += 2
+                    block16_countdown = 0xF
+                block16_dict_bits <<= 1
+                return 1 if block16_dict_bits & 0x10000 else 0
+
+            def get_dict_ld():
+                bits = 1
+                while True:
+                    bits = (bits << 1) + get_bit()
+                    if not get_bit():
+                        break
+                    if bits > max_size:
+                        raise ValueError("dict overflow")
+                return bits
+
+            dst = bytearray(size)
+            try:
+                dst[0] = src[4]
+                d_p = 1
+                guard = 0
+                while d_p < size:
+                    guard += 1
+                    if guard > size * 4 + 100:
+                        raise ValueError("runaway")
+                    if get_bit():
+                        num_chars = get_dict_ld() + 2
+                        msb = (get_dict_ld() - 2) << 8
+                        lsb = src[s_p]
+                        s_p += 1
+                        offset = d_p - (lsb + 1 + msb)
+                        if offset < 0:
+                            raise ValueError("bad offset")
+                        for _ in range(num_chars):
+                            if d_p >= size:
+                                break
+                            dst[d_p] = dst[offset]
+                            d_p += 1
+                            offset += 1
+                    else:
+                        dst[d_p] = src[s_p]
+                        s_p += 1
+                        d_p += 1
+                return bytes(dst)
+            except Exception:
+                continue
+    return None
+
+
+def decrypt_tplink_backup(data):
+    xml_bytes = None
+    stripped = data.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped.startswith(b"<?xml") or b"<InternetGatewayDevice" in stripped[:4096]:
+        xml_bytes = stripped
+    else:
+        if not data or len(data) % 8 != 0:
+            raise InstallerError("Backup config stock bukan format TP-Link klasik (ukuran tidak valid)")
+        try:
+            from Crypto.Cipher import DES
+        except Exception as error:
+            raise InstallerError(f"Library dekripsi backup tidak tersedia (pip install pycryptodome): {error}")
+        keys = (
+            bytes.fromhex("478DA50BF9E3D2CF"),
+            bytes.fromhex("478DA50FF9E3D2CB"),
+        )
+        for key in keys:
+            plain = DES.new(key, DES.MODE_ECB).decrypt(data)
+            bodies = []
+            for pad in range(8):
+                end = len(plain) - pad if pad else len(plain)
+                if end <= 16:
+                    continue
+                body = plain[16:end]
+                if hashlib.md5(body).digest() == plain[:16]:
+                    bodies.append(body)
+                    break
+            if not bodies:
+                bodies.append(plain[16:])
+            for body in bodies:
+                if body.lstrip().startswith(b"<?xml"):
+                    xml_bytes = body
+                    break
+                out = _lztp_uncompress(body)
+                if out and (out.lstrip().startswith(b"<?xml") or b"<InternetGatewayDevice" in out[:4096]):
+                    xml_bytes = out
+                    break
+            if xml_bytes:
+                break
+    if not xml_bytes:
+        raise InstallerError("Gagal dekripsi backup config stock (format tidak dikenali)")
+    text = xml_bytes.decode("utf-8", "replace").replace("\x00", "")
+    if "<InternetGatewayDevice" not in text:
+        raise InstallerError("Backup config stock tidak berisi data InternetGatewayDevice")
+    return text
+
+
+def _xml_blocks(text, tag):
+    blocks = []
+    pattern = rf"<{re.escape(tag)}\b([^>]*)>(.*?)</{re.escape(tag)}>"
+    for match in re.finditer(pattern, text, re.S):
+        attrs = match.group(1)
+        if attrs.rstrip().endswith("/"):
+            continue
+        blocks.append((attrs, match.group(2)))
+    return blocks
+
+
+def _xml_instance(attrs):
+    match = re.search(r"(?:^|\s)instance\s*=\s*(?:\"(\d+)\"|'(\d+)'|(\d+))", attrs or "")
+    if not match:
+        return None
+    return int(next(g for g in match.groups() if g is not None))
+
+
+def _xml_attr_val(attrs):
+    match = re.search(r"\bval\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s/>]+))", attrs or "")
+    if not match:
+        return ""
+    raw = next((g for g in match.groups() if g is not None), "")
+    return html.unescape(raw).strip()
+
+
+def _xml_value(block, *tags):
+    for tag in tags:
+        match = re.search(rf"<{re.escape(tag)}\b([^>]*)>", block or "")
+        if match:
+            value = _xml_attr_val(match.group(1))
+            if value != "":
+                return value
+    return ""
+
+
+def _xml_main_block(blocks, preferred_instance=1):
+    if not blocks:
+        return ""
+    for attrs, body in blocks:
+        if _xml_instance(attrs) == preferred_instance:
+            return body
+    return blocks[0][1]
+
+
+def parse_tplink_backup_config(text):
+    lan_body = _xml_main_block(_xml_blocks(text, "LANDevice"))
+    if not lan_body:
+        raise InstallerError("Struktur LANDevice tidak ditemukan di backup config stock")
+    host_blocks = _xml_blocks(lan_body, "LANHostConfigManagement")
+    host_body = host_blocks[0][1] if host_blocks else lan_body
+    ip_body = _xml_main_block(_xml_blocks(host_body, "IPInterface"))
+    lan_ip = _xml_value(ip_body or host_body, "IPInterfaceIPAddress", "IPAddress")
+    netmask = _xml_value(ip_body or host_body, "IPInterfaceSubnetMask", "SubnetMask") or "255.255.255.0"
+    dhcp_row = {
+        "DHCPServerEnable": _xml_value(host_body, "DHCPServerEnable"),
+        "MinAddress": _xml_value(host_body, "MinAddress"),
+        "MaxAddress": _xml_value(host_body, "MaxAddress"),
+        "DHCPLeaseTime": _xml_value(host_body, "DHCPLeaseTime"),
+    }
+    wlan_body = _xml_main_block(_xml_blocks(lan_body, "WLANConfiguration"))
+    wlan_row = {
+        "Enable": _xml_value(wlan_body, "Enable") or "1",
+        "SSID": _xml_value(wlan_body, "SSID"),
+        "Channel": _xml_value(wlan_body, "Channel"),
+        "BeaconType": _xml_value(wlan_body, "BeaconType"),
+        "BasicEncryptionModes": _xml_value(wlan_body, "BasicEncryptionModes"),
+        "WPAAuthenticationMode": _xml_value(wlan_body, "WPAAuthenticationMode"),
+        "IEEE11iAuthenticationMode": _xml_value(wlan_body, "IEEE11iAuthenticationMode"),
+        "WPAEncryptionModes": _xml_value(wlan_body, "WPAEncryptionModes"),
+        "IEEE11iEncryptionModes": _xml_value(wlan_body, "IEEE11iEncryptionModes"),
+        "WEPEncryptionModes": _xml_value(wlan_body, "WEPEncryptionModes"),
+        "X_TP_PreSharedKey": _xml_value(
+            wlan_body, "X_TP_PreSharedKey", "PreSharedKey.1.KeyPassphrase",
+            "PreSharedKey.1.PreSharedKey", "KeyPassphrase", "WPAPSK",
+        ),
+    }
+    wan_candidates = []
+    for _, body in _xml_blocks(text, "WANPPPConnection"):
+        wan_candidates.append({
+            "enable": _xml_value(body, "Enable") or "1",
+            "name": _xml_value(body, "Name"),
+            "username": _xml_value(body, "Username", "User", "PPPUsername"),
+            "password": _xml_value(body, "Password", "Passwd", "PPPPassword"),
+            "transportType": _xml_value(body, "ConnectionType", "TransportType", "X_TP_ConnectionType") or "PPPoE",
+            "mtuSize": _xml_value(body, "MTUSize", "MTU", "MaxMRU"),
+            "DNSServers": _xml_value(body, "DNSServers", "X_TP_DNSServers", "DNS"),
+            "MACAddress": _xml_value(body, "MACAddress", "X_TP_MACAddress"),
+        })
+    enabled_with_user = [
+        row for row in wan_candidates
+        if row.get("username") and row.get("enable", "1") not in ("0", "false", "False")
+    ]
+    with_user = [row for row in wan_candidates if row.get("username")]
+    wan_row = (enabled_with_user or with_user or wan_candidates[:1] or [{}])[0]
+    return {
+        "source": "backup-xml",
+        "LAN_IP_INTF": [{
+            "IPInterfaceIPAddress": lan_ip,
+            "IPInterfaceSubnetMask": netmask,
+            "X_TP_MACAddress": wan_row.get("MACAddress") or "",
+        }],
+        "LAN_HOST_CFG": [dhcp_row],
+        "WAN_PPP_CONN": [wan_row],
+        "LAN_WLAN": [wlan_row],
+    }
+
+
+def _row(row, *names):
+    lowered = {str(k).lower(): str(v).strip() for k, v in (row or {}).items() if not str(k).startswith("__")}
+    for name in names:
+        if name.lower() in lowered:
+            return lowered[name.lower()]
+    return ""
+
+
+def default_profile(cfg=None):
+    cfg = cfg or {}
+    return {
+        "lan_ip": "192.168.0.1",
+        "lan_netmask": "255.255.255.0",
+        "dhcp_start": 100,
+        "dhcp_limit": 100,
+        "dhcp_leasetime": "2h",
+        "pppoe_username": "",
+        "pppoe_password": "",
+        "pppoe_mtu": 1480,
+        "pppoe_dns": [],
+        "wifi_ssid": cfg.get("wifi_ssid") or WIFI_SSID,
+        "wifi_key": "",
+        "wifi_encryption": "none",
+        "wifi_channel": "6",
+    }
+
+
+def derive_stock_profile(raw, cfg=None):
+    """Ambil kredensial & setting utama dari config firmware stock (conf.bin)."""
+    profile = default_profile(cfg)
+    lan_row = (raw.get("LAN_IP_INTF") or [{}])[0]
+    lan_ip = _row(lan_row, "IPInterfaceIPAddress", "IPAddress")
+    netmask = _row(lan_row, "IPInterfaceSubnetMask", "SubnetMask")
+    if valid_ipv4(lan_ip):
+        profile["lan_ip"] = lan_ip
+    if valid_ipv4(netmask):
+        profile["lan_netmask"] = netmask
+
+    host_row = (raw.get("LAN_HOST_CFG") or [{}])[0]
+    start_last = parse_ipv4_last(_row(host_row, "MinAddress"))
+    end_last = parse_ipv4_last(_row(host_row, "MaxAddress"))
+    if start_last is not None and end_last is not None and end_last >= start_last:
+        profile["dhcp_start"] = start_last
+        profile["dhcp_limit"] = end_last - start_last + 1
+    lease = normalize_lease(_row(host_row, "DHCPLeaseTime"))
+    if lease:
+        profile["dhcp_leasetime"] = lease
+
+    wan_row = (raw.get("WAN_PPP_CONN") or [{}])[0]
+    profile["pppoe_username"] = _row(wan_row, "username", "user", "pppusername")
+    profile["pppoe_password"] = _row(wan_row, "password", "passwd", "ppppassword")
+    try:
+        mtu = int(re.sub(r"[^0-9]", "", _row(wan_row, "mtuSize", "mtu")) or "1480")
+    except Exception:
+        mtu = 1480
+    profile["pppoe_mtu"] = mtu if 576 <= mtu <= 1492 else 1480
+    dns_values = []
+    for token in re.split(r"[,\s]+", _row(wan_row, "DNSServers", "X_TP_DNSServers", "DNS")):
+        token = token.strip()
+        if valid_ipv4(token) and token != "0.0.0.0" and token not in dns_values:
+            dns_values.append(token)
+    profile["pppoe_dns"] = dns_values[:2]
+
+    wlan_row = (raw.get("LAN_WLAN") or [{}])[0]
+    ssid = _row(wlan_row, "SSID", "ssid")
+    if ssid:
+        profile["wifi_ssid"] = ssid
+    key = find_wifi_key(wlan_row)
+    beacon = _row(wlan_row, "BeaconType").lower()
+    basic = _row(wlan_row, "BasicEncryptionModes").lower()
+    wpa = _row(wlan_row, "WPAAuthenticationMode").lower()
+    rsn = _row(wlan_row, "IEEE11iAuthenticationMode").lower()
+    auth_psk = ("psk" in rsn) or ("psk" in wpa) or (not rsn and not wpa)
+    wep = "wep" in basic or "wep" in _row(wlan_row, "WEPEncryptionModes").lower()
+    if wep:
+        encryption = "none"
+        key = ""
+    elif beacon in ("basic", "none", "") and basic in ("none", "") and not auth_psk:
+        encryption = "none"
+        key = ""
+    elif "11i" in beacon and auth_psk:
+        encryption = "psk2"
+    elif "wpaand11i" in beacon and auth_psk:
+        encryption = "psk-mixed"
+    elif beacon == "wpa" and auth_psk:
+        encryption = "psk"
+    elif auth_psk:
+        encryption = "psk2"
+    else:
+        encryption = "none"
+        key = ""
+    profile["wifi_encryption"] = encryption
+    profile["wifi_key"] = key
+    channel = _row(wlan_row, "Channel")
+    if channel.isdigit() and 1 <= int(channel) <= 14:
+        profile["wifi_channel"] = channel
+    return profile
+
+
+def sanitize_hostname(username):
+    hostname = re.sub(r"[^A-Za-z0-9-]+", "-", str(username or "").strip()).strip("-")[:63]
+    return hostname or "OpenWrt"
+
+
+def generate_network(port_name, cfg, profile=None):
     pr = profile_for(port_name)
+    profile = profile or default_profile(cfg)
     vw, vt, vh = validated_vlans(cfg)
+    pppoe = {
+        "username": profile.get("pppoe_username") or "",
+        "password": profile.get("pppoe_password") or "",
+        "mtu": int(profile.get("pppoe_mtu") or 1480),
+        "dns": [d for d in (profile.get("pppoe_dns") or []) if valid_ipv4(d)],
+    }
+    wan_extra = f"\toption peerdns {uci_quote('0' if pppoe['dns'] else '1')}\n"
+    for dns in pppoe["dns"]:
+        wan_extra += f"\tlist dns {uci_quote(dns)}\n"
     return f"""config interface 'loopback'
 \toption ifname 'lo'
 \toption proto 'static'
@@ -186,12 +582,17 @@ config interface 'lan'
 \toption type 'bridge'
 \toption ifname 'eth0.1'
 \toption proto 'static'
-\toption ipaddr '192.168.1.1'
-\toption netmask '255.255.255.0'
+\toption ipaddr {uci_quote(profile.get('lan_ip') or '192.168.1.1')}
+\toption netmask {uci_quote(profile.get('lan_netmask') or '255.255.255.0')}
+\toption delegate '0'
 
 config interface 'wan'
-\toption proto 'dhcp'
-\toption ifname 'eth0.{vw}'
+\toption proto 'pppoe'
+\toption username {uci_quote(pppoe['username'])}
+\toption password {uci_quote(pppoe['password'])}
+\toption mtu {uci_quote(str(pppoe['mtu']))}
+\toption ipv6 '0'
+{wan_extra}\toption ifname 'eth0.{vw}'
 
 config switch
 \toption name 'switch0'
@@ -207,7 +608,7 @@ config switch_vlan
 \toption device 'switch0'
 \toption ports '{pr["wan_vlan_ports"]}'
 \toption vlan '{vw}'
-\toption description 'WAN'
+\toption description 'PPPoE'
 
 config switch_vlan
 \toption device 'switch0'
@@ -221,26 +622,28 @@ config switch_vlan
 \toption vlan '{vh}'
 \toption description 'Hotspot'
 
+config interface 'tr069'
+\toption proto 'dhcp'
+\toption ifname 'eth0.{vt}'
+\toption delegate '0'
+
 config interface 'hotspot'
 \toption proto 'none'
 \toption ifname 'eth0.{vh}'
 \toption delegate '0'
 \toption type 'bridge'
-
-config interface 'tr069'
-\toption proto 'dhcp'
-\toption ifname 'eth0.{vt}'
-\toption delegate '0'
 """
 
 
-def generate_system(port_name):
+def generate_system(port_name, profile=None):
     pr = profile_for(port_name)
+    profile = profile or {}
+    hostname = sanitize_hostname(profile.get("pppoe_username"))
     return f"""config system
 \toption ttylogin '0'
 \toption log_size '64'
 \toption urandom_seed '0'
-\toption hostname 'OpenWrt'
+\toption hostname {uci_quote(hostname)}
 \toption zonename 'Asia/Jakarta'
 \toption timezone 'WIB-7'
 \toption log_proto 'udp'
@@ -291,30 +694,70 @@ def generate_wan_led(port_name):
     return script
 
 
-def generate_wireless(cfg):
-    hotspot = validate_hotspot_ssid(cfg.get("hotspot_ssid"))
+def generate_wireless(cfg, profile=None):
+    profile = profile or default_profile(cfg)
+    hotspot = validate_hotspot_ssid(cfg.get("hotspot_ssid") or HOTSPOT_SSID)
+    encryption = profile.get("wifi_encryption") or "none"
+    key = profile.get("wifi_key") or ""
+    key_line = f"\toption key {uci_quote(key)}\n" if encryption != "none" and key else ""
+    channel = str(profile.get("wifi_channel") or "6")
     return f"""config wifi-device 'radio0'
 \toption type 'mac80211'
+\toption channel {uci_quote(channel)}
 \toption hwmode '11g'
 \toption path 'platform/10300000.wmac'
 \toption htmode 'HT20'
 \toption legacy_rates '0'
 \toption noscan '1'
-\toption channel 'auto'
 
 config wifi-iface 'default_radio0'
 \toption device 'radio0'
 \toption network 'lan'
 \toption mode 'ap'
-\toption ssid {uci_quote(WIFI_SSID)}
-\toption encryption 'none'
-
+\toption ssid {uci_quote(profile.get('wifi_ssid') or WIFI_SSID)}
+\toption encryption {uci_quote(encryption)}
+{key_line}
 config wifi-iface 'wifinet1'
 \toption device 'radio0'
 \toption mode 'ap'
 \toption ssid {uci_quote(hotspot)}
 \toption encryption 'none'
 \toption network 'hotspot'
+"""
+
+
+def generate_dhcp(profile=None):
+    profile = profile or {}
+    start = int(profile.get("dhcp_start") or 100)
+    limit = int(profile.get("dhcp_limit") or 100)
+    leasetime = profile.get("dhcp_leasetime") or "2h"
+    return f"""config dnsmasq
+\toption domainneeded '1'
+\toption boguspriv '1'
+\toption filterwin2k '0'
+\toption localise_queries '1'
+\toption rebind_protection '1'
+\toption rebind_localhost '1'
+\toption local '/lan/'
+\toption domain 'lan'
+\toption expandhosts '1'
+\toption nonegcache '0'
+\toption authoritative '1'
+\toption readethers '1'
+\toption leasefile '/tmp/dhcp.leases'
+\toption resolvfile '/tmp/resolv.conf.d/resolv.conf.auto'
+\toption nonwildcard '1'
+\toption localservice '1'
+
+config dhcp 'lan'
+\toption interface 'lan'
+\toption start {uci_quote(str(start))}
+\toption limit {uci_quote(str(limit))}
+\toption leasetime {uci_quote(leasetime)}
+
+config dhcp 'wan'
+\toption interface 'wan'
+\toption ignore '1'
 """
 
 
@@ -466,18 +909,21 @@ def prompt_required_text(label):
         print("Nilai tidak boleh kosong.")
 
 
-def prompt_vlan_required(label):
+def prompt_vlan_required(label, default=None):
+    hint = f" [{default}]" if default is not None else ""
     while True:
-        value = input(f"{label} (2-4094): ").strip()
+        value = input(f"{label} (2-4094){hint}: ").strip()
+        if not value and default is not None:
+            return parse_vlan(default, label)
         try:
             return parse_vlan(value, label)
         except InstallerError as e:
             print(e)
 
 
-def prompt_hotspot_ssid_required():
+def prompt_hotspot_ssid_required(default=HOTSPOT_SSID):
     while True:
-        value = input("SSID hotspot (wajib, maks 32 karakter): ").strip()
+        value = input(f"SSID hotspot (maks 32 karakter) [{default}]: ").strip() or default
         try:
             return validate_hotspot_ssid(value)
         except InstallerError as e:
@@ -565,15 +1011,16 @@ def add_tar_file(tar, path, data, mode=0o644, dirs=None):
     tar.addfile(info, io.BytesIO(data))
 
 
-def build_bundle(port_name, cfg):
+def build_bundle(port_name, cfg, profile=None):
+    profile = profile or default_profile(cfg)
     buf = io.BytesIO()
     dirs = set()
     with tarfile.open(fileobj=buf, mode="w") as tar:
-        add_tar_file(tar, "etc/config/network", generate_network(port_name, cfg), 0o600, dirs)
-        add_tar_file(tar, "etc/config/system", generate_system(port_name), 0o600, dirs)
+        add_tar_file(tar, "etc/config/network", generate_network(port_name, cfg, profile), 0o600, dirs)
+        add_tar_file(tar, "etc/config/system", generate_system(port_name, profile), 0o600, dirs)
         add_tar_file(tar, "etc/config/tr069", generate_tr069(cfg), 0o600, dirs)
-        add_tar_file(tar, "etc/config/wireless", generate_wireless(cfg), 0o600, dirs)
-        add_tar_file(tar, "etc/config/dhcp", load_template("dhcp"), 0o600, dirs)
+        add_tar_file(tar, "etc/config/wireless", generate_wireless(cfg, profile), 0o600, dirs)
+        add_tar_file(tar, "etc/config/dhcp", generate_dhcp(profile), 0o600, dirs)
         add_tar_file(tar, "etc/config/firewall", load_template("firewall"), 0o600, dirs)
         add_tar_file(tar, "etc/init.d/wan-led", generate_wan_led(port_name), 0o755, dirs)
         for path in sorted(TR069_ASSETS.rglob("*")):
@@ -1251,9 +1698,9 @@ def wait_for_lan_reconnect(iface, timeout=45):
     raise InstallerError("Koneksi LAN ke OpenWrt tidak kembali setelah pindah kabel.")
 
 
-def deploy_config(iface, port_name, cfg):
+def deploy_config(iface, port_name, cfg, profile=None):
     pr = profile_for(port_name)
-    bundle = build_bundle(port_name, cfg)
+    bundle = build_bundle(port_name, cfg, profile)
     log("[*] Mengirim konfigurasi lengkap dan paket TR-069 ...")
     ssh_cmd("tar -C / -xf -", input_data=bundle, timeout=45)
     ssh_cmd(
@@ -1361,29 +1808,86 @@ def verify_router(port_name, cfg):
     return oui, serial
 
 
+def read_openwrt_profile():
+    """Baca konfigurasi yang sedang berjalan di OpenWrt (mode --openwrt-only)."""
+    script = (
+        "printf 'LAN_IP=%s\\n' \"$(uci -q get network.lan.ipaddr)\"; "
+        "printf 'LAN_MASK=%s\\n' \"$(uci -q get network.lan.netmask)\"; "
+        "printf 'DHCP_START=%s\\n' \"$(uci -q get dhcp.lan.start)\"; "
+        "printf 'DHCP_LIMIT=%s\\n' \"$(uci -q get dhcp.lan.limit)\"; "
+        "printf 'DHCP_LEASE=%s\\n' \"$(uci -q get dhcp.lan.leasetime)\"; "
+        "printf 'PPP_USER=%s\\n' \"$(uci -q get network.wan.username)\"; "
+        "printf 'PPP_PASS=%s\\n' \"$(uci -q get network.wan.password)\"; "
+        "printf 'PPP_MTU=%s\\n' \"$(uci -q get network.wan.mtu)\"; "
+        "printf 'PPP_DNS=%s\\n' \"$(uci -q get network.wan.dns)\"; "
+        "printf 'WIFI_SSID=%s\\n' \"$(uci -q get wireless.default_radio0.ssid)\"; "
+        "printf 'WIFI_KEY=%s\\n' \"$(uci -q get wireless.default_radio0.key)\"; "
+        "printf 'WIFI_ENC=%s\\n' \"$(uci -q get wireless.default_radio0.encryption)\"; "
+        "printf 'WIFI_CHAN=%s\\n' \"$(uci -q get wireless.radio0.channel)\""
+    )
+    profile = default_profile()
+    try:
+        res = ssh_cmd(script, timeout=20, check=False)
+        text = res.stdout.decode("utf-8", "replace") if isinstance(res.stdout, bytes) else str(res.stdout or "")
+        data = {}
+        for line in text.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                data[k.strip()] = v.strip()
+        if valid_ipv4(data.get("LAN_IP")):
+            profile["lan_ip"] = data["LAN_IP"]
+        if valid_ipv4(data.get("LAN_MASK")):
+            profile["lan_netmask"] = data["LAN_MASK"]
+        if str(data.get("DHCP_START", "")).isdigit():
+            profile["dhcp_start"] = int(data["DHCP_START"])
+        if str(data.get("DHCP_LIMIT", "")).isdigit():
+            profile["dhcp_limit"] = int(data["DHCP_LIMIT"])
+        if data.get("DHCP_LEASE"):
+            profile["dhcp_leasetime"] = data["DHCP_LEASE"]
+        profile["pppoe_username"] = data.get("PPP_USER", "")
+        profile["pppoe_password"] = data.get("PPP_PASS", "")
+        try:
+            mtu = int(re.sub(r"[^0-9]", "", data.get("PPP_MTU", "")) or "1480")
+            profile["pppoe_mtu"] = mtu if 576 <= mtu <= 1492 else 1480
+        except Exception:
+            pass
+        dns = [d for d in (data.get("PPP_DNS", "").split() or []) if valid_ipv4(d)]
+        profile["pppoe_dns"] = dns[:2]
+        if data.get("WIFI_SSID"):
+            profile["wifi_ssid"] = data["WIFI_SSID"]
+        profile["wifi_key"] = data.get("WIFI_KEY", "")
+        profile["wifi_encryption"] = data.get("WIFI_ENC", "none") or "none"
+        if data.get("WIFI_CHAN"):
+            profile["wifi_channel"] = data["WIFI_CHAN"]
+    except Exception as e:
+        log(f"[!] Gagal membaca konfigurasi OpenWrt saat ini: {e}")
+    return profile
+
+
 def print_dry_run(port_name, cfg, args):
     pr = profile_for(port_name)
+    profile = default_profile(cfg)
     vw, vt, vh = validated_vlans(cfg)
     log("=== DRY RUN ===")
     log(f"Interface     : {args.iface or '(auto-detect)'}")
     log(f"Pilihan WAN   : {WAN_LABELS[port_name]}")
     log(f"VLAN 1 (LAN)  : {pr['vlan1_ports']}")
     log(f"VLAN WAN/TR069/Hotspot: {vw} / {vt} / {vh}")
-    log(f"SSID LAN/Hotspot: {WIFI_SSID} / {cfg.get('hotspot_ssid')}")
+    log(f"SSID utama/Hotspot: {profile.get('wifi_ssid')} / {cfg.get('hotspot_ssid')}")
     log(f"ACS URL       : {cfg.get('acs_url')}")
     log(f"LED WAN/LAN   : {pr['wan_led_mask']} / {pr['lan_led_mask']}")
     log(f"wan-led port  : {pr['port']}")
     log("\n--- /etc/config/network ---")
-    log(generate_network(port_name, cfg))
+    log(generate_network(port_name, cfg, profile))
     log("--- /etc/config/system ---")
-    log(generate_system(port_name))
+    log(generate_system(port_name, profile))
     log("--- /etc/config/wireless ---")
-    log(generate_wireless(cfg))
+    log(generate_wireless(cfg, profile))
     log("--- /etc/config/tr069 (redacted) ---")
     log(generate_tr069(cfg, redact=True))
     log("--- /etc/init.d/wan-led ---")
     log(generate_wan_led(port_name))
-    log("Template dhcp/firewall dan paket TR-069 akan disalin dari assets/.")
+    log("Template firewall dan paket TR-069 akan disalin dari assets/.")
 
 
 def run_install(args, cfg, port_name):
@@ -1422,7 +1926,17 @@ def run_install(args, cfg, port_name):
     base = Path(args.backup_dir).expanduser() if args.backup_dir else DEFAULT_BACKUP_BASE
     stock_dir = make_backup_dir(base, stock_mac, "stock")
     log(f"[*] Backup konfigurasi stock -> {stock_dir}")
-    (stock_dir / "conf.bin").write_bytes(stock.backup_config())
+    conf_bytes = stock.backup_config()
+    (stock_dir / "conf.bin").write_bytes(conf_bytes)
+    profile = default_profile(cfg)
+    try:
+        raw_stock = parse_tplink_backup_config(decrypt_tplink_backup(conf_bytes))
+        profile = derive_stock_profile(raw_stock, cfg)
+        log(f"[*] Config stock terbaca: LAN {profile['lan_ip']}/{profile['lan_netmask']}, "
+            f"DHCP {profile['dhcp_start']}+{profile['dhcp_limit']} ({profile['dhcp_leasetime']}), "
+            f"WiFi '{profile['wifi_ssid']}' ch {profile['wifi_channel']}, PPPoE user '{profile['pppoe_username']}'")
+    except Exception as e:
+        log(f"[!] Gagal membaca konfigurasi stock ({e}); memakai default.")
     (stock_dir / "stock-info.txt").write_text(
         f"Model: TL-WR840N\nHardware: {hw}\nSoftware: {sw}\nIP: {STOCK_HOST}\nMAC: {stock_mac}\n",
         encoding="utf-8",
@@ -1443,7 +1957,7 @@ def run_install(args, cfg, port_name):
             log(f"\n[!] Kabel LAN PC tidak boleh berada di {WAN_LABELS[port_name]}.")
             input("Pindahkan kabel LAN PC ke port LAN lain, lalu tekan Enter setelah siap...")
             wait_for_lan_reconnect(iface, timeout=45)
-    deploy_config(iface, port_name, cfg)
+    deploy_config(iface, port_name, cfg, profile)
     oui, serial = verify_router(port_name, cfg)
     log("\n=== SELESAI ===")
     log(f"LuCI          : http://{OPENWRT_HOST}")
@@ -1482,7 +1996,8 @@ def run_apply_openwrt(args, cfg, port_name):
             log(f"\n[!] Kabel LAN PC tidak boleh berada di {WAN_LABELS[port_name]}.")
             input("Pindahkan kabel LAN PC ke port LAN lain, lalu tekan Enter setelah siap...")
             wait_for_lan_reconnect(iface, timeout=45)
-    deploy_config(iface, port_name, cfg)
+    profile = read_openwrt_profile()
+    deploy_config(iface, port_name, cfg, profile)
     oui, serial = verify_router(port_name, cfg)
     log("\n=== SELESAI (REAPPLY OPENWRT) ===")
     log(f"LuCI          : http://{OPENWRT_HOST}")
@@ -1552,14 +2067,6 @@ def main(argv=None):
                 missing = []
                 if not args.wan_port:
                     missing.append("--wan-port")
-                if args.vlan_wan is None:
-                    missing.append("--vlan-wan")
-                if args.vlan_tr069 is None:
-                    missing.append("--vlan-tr069")
-                if args.vlan_hotspot is None:
-                    missing.append("--vlan-hotspot")
-                if not args.hotspot_ssid:
-                    missing.append("--hotspot-ssid")
                 if not args.acs_url:
                     missing.append("--acs-url")
                 if missing:
@@ -1572,16 +2079,16 @@ def main(argv=None):
                     cfg["wan_port"] = prompt_wan_port(None)
                     changed = True
                 if args.vlan_wan is None:
-                    cfg["vlan_wan"] = prompt_vlan_required("VLAN WAN")
+                    cfg["vlan_wan"] = prompt_vlan_required("VLAN WAN", cfg.get("vlan_wan") or DEFAULT_VLAN_WAN)
                     changed = True
                 if args.vlan_tr069 is None:
-                    cfg["vlan_tr069"] = prompt_vlan_required("VLAN TR-069")
+                    cfg["vlan_tr069"] = prompt_vlan_required("VLAN TR-069", cfg.get("vlan_tr069") or DEFAULT_VLAN_TR069)
                     changed = True
                 if args.vlan_hotspot is None:
-                    cfg["vlan_hotspot"] = prompt_vlan_required("VLAN Hotspot")
+                    cfg["vlan_hotspot"] = prompt_vlan_required("VLAN Hotspot", cfg.get("vlan_hotspot") or DEFAULT_VLAN_HOTSPOT)
                     changed = True
                 if not args.hotspot_ssid:
-                    cfg["hotspot_ssid"] = prompt_hotspot_ssid_required()
+                    cfg["hotspot_ssid"] = prompt_hotspot_ssid_required(cfg.get("hotspot_ssid") or HOTSPOT_SSID)
                     changed = True
                 if not args.acs_url:
                     cfg["acs_url"] = prompt_acs_url_required()
@@ -1589,7 +2096,7 @@ def main(argv=None):
         else:
             if args.non_interactive:
                 missing = []
-                for key in ["wan_port", "vlan_wan", "vlan_tr069", "vlan_hotspot", "hotspot_ssid", "acs_url"]:
+                for key in ["wan_port", "acs_url"]:
                     if not cfg.get(key):
                         missing.append(key)
                 if missing:
@@ -1603,10 +2110,10 @@ def main(argv=None):
                     )
                     changed = True
                 setting_prompts = [
-                    ("vlan_wan", lambda: prompt_vlan_required("VLAN WAN")),
-                    ("vlan_tr069", lambda: prompt_vlan_required("VLAN TR-069")),
-                    ("vlan_hotspot", lambda: prompt_vlan_required("VLAN Hotspot")),
-                    ("hotspot_ssid", prompt_hotspot_ssid_required),
+                    ("vlan_wan", lambda: prompt_vlan_required("VLAN WAN", cfg.get("vlan_wan") or DEFAULT_VLAN_WAN)),
+                    ("vlan_tr069", lambda: prompt_vlan_required("VLAN TR-069", cfg.get("vlan_tr069") or DEFAULT_VLAN_TR069)),
+                    ("vlan_hotspot", lambda: prompt_vlan_required("VLAN Hotspot", cfg.get("vlan_hotspot") or DEFAULT_VLAN_HOTSPOT)),
+                    ("hotspot_ssid", lambda: prompt_hotspot_ssid_required(cfg.get("hotspot_ssid") or HOTSPOT_SSID)),
                     ("acs_url", prompt_acs_url_required),
                 ]
                 for key, fn in setting_prompts:

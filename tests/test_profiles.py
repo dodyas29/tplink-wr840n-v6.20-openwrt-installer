@@ -63,7 +63,8 @@ class ProfileTests(unittest.TestCase):
             self.assertIn(f"option ports '{vlan1}'", text)
             self.assertIn(f"option ports '{wan}'", text)
             self.assertEqual(text.count(f"option ports '{wan}'"), 3)
-            self.assertIn("option ipaddr '192.168.1.1'", text)
+            self.assertIn("option ipaddr '192.168.0.1'", text)
+            self.assertIn("option proto 'pppoe'", text)
             self.assertIn("option ifname 'eth0.201'", text)
             self.assertIn("option ifname 'eth0.202'", text)
             self.assertIn("option ifname 'eth0.203'", text)
@@ -73,15 +74,14 @@ class ProfileTests(unittest.TestCase):
             self.assertNotIn("ula_prefix", text)
             self.assertNotIn("wan6", text)
 
-    def test_vlan_validation_no_defaults(self):
+    def test_vlan_validation_defaults(self):
         cfg = dict(inst.DEFAULT_CONFIG)
-        self.assertIsNone(cfg["vlan_wan"])
-        self.assertIsNone(cfg["vlan_tr069"])
-        self.assertIsNone(cfg["vlan_hotspot"])
+        self.assertEqual(cfg["vlan_wan"], 101)
+        self.assertEqual(cfg["vlan_tr069"], 102)
+        self.assertEqual(cfg["vlan_hotspot"], 300)
         self.assertEqual(cfg["acs_url"], "")
-        self.assertEqual(cfg["hotspot_ssid"], "")
-        with self.assertRaises(inst.InstallerError):
-            inst.validated_vlans(cfg)
+        self.assertEqual(cfg["hotspot_ssid"], "voucher@bms.id")
+        self.assertEqual(inst.validated_vlans(cfg), (101, 102, 300))
         bad = sample_cfg()
         bad["vlan_hotspot"] = bad["vlan_wan"]
         with self.assertRaises(inst.InstallerError):
@@ -99,6 +99,8 @@ class ProfileTests(unittest.TestCase):
             self.assertIn("option hostname 'OpenWrt'", text)
             self.assertIn("option zonename 'Asia/Jakarta'", text)
             self.assertIn("option timezone 'WIB-7'", text)
+            text_meilya = inst.generate_system(name, {"pppoe_username": "Meilya"})
+            self.assertIn("option hostname 'Meilya'", text_meilya)
 
     def test_generated_wireless(self):
         text = inst.generate_wireless(sample_cfg())
@@ -106,8 +108,57 @@ class ProfileTests(unittest.TestCase):
         self.assertIn("option ssid 'Hotspot-Example'", text)
         self.assertIn("option network 'lan'", text)
         self.assertIn("option network 'hotspot'", text)
+        text_default = inst.generate_wireless(dict(inst.DEFAULT_CONFIG))
+        self.assertIn("option ssid 'voucher@bms.id'", text_default)
+        profile = dict(inst.default_profile())
+        profile.update({"wifi_ssid": "TP-Link_C946", "wifi_encryption": "psk2", "wifi_key": "rahasia123", "wifi_channel": "6"})
+        text_stock = inst.generate_wireless(sample_cfg(), profile)
+        self.assertIn("option ssid 'TP-Link_C946'", text_stock)
+        self.assertIn("option encryption 'psk2'", text_stock)
+        self.assertIn("option key 'rahasia123'", text_stock)
+        self.assertIn("option channel '6'", text_stock)
+        bad_cfg = sample_cfg()
+        bad_cfg["hotspot_ssid"] = "x" * 40
         with self.assertRaises(inst.InstallerError):
-            inst.generate_wireless(dict(inst.DEFAULT_CONFIG))
+            inst.generate_wireless(bad_cfg)
+
+    def test_derive_stock_profile(self):
+        xml = """<?xml version="1.0"?><DslCpeConfig><InternetGatewayDevice>
+        <LANDevice instance="1"><LANHostConfigManagement>
+        <IPInterface instance="1"><IPInterfaceIPAddress val="192.168.0.1"/><IPInterfaceSubnetMask val="255.255.255.0"/></IPInterface>
+        <DHCPServerEnable val="1"/><MinAddress val="192.168.0.100"/><MaxAddress val="192.168.0.199"/><DHCPLeaseTime val="7200"/>
+        </LANHostConfigManagement>
+        <WLANConfiguration instance="1"><Enable val="1"/><SSID val="TP-Link_C946"/><Channel val="6"/>
+        <BeaconType val="11i"/><BasicEncryptionModes val="None"/><WPAAuthenticationMode val="PSKAuthentication"/>
+        <IEEE11iAuthenticationMode val="PSKAuthentication"/><X_TP_PreSharedKey val="17703536"/>
+        </WLANConfiguration></LANDevice>
+        <WANDevice instance="1"><WANConnectionDevice instance="1"><WANPPPConnection instance="1">
+        <Enable val="1"/><Username val="Meilya"/><Password val="secret"/><ConnectionType val="PPPoE"/>
+        <MTUSize val="1480"/><DNSServers val="192.168.75.1,192.168.115.2"/></WANPPPConnection></WANConnectionDevice></WANDevice>
+        </InternetGatewayDevice></DslCpeConfig>"""
+        raw = inst.parse_tplink_backup_config(xml)
+        profile = inst.derive_stock_profile(raw, sample_cfg())
+        self.assertEqual(profile["lan_ip"], "192.168.0.1")
+        self.assertEqual(profile["dhcp_start"], 100)
+        self.assertEqual(profile["dhcp_limit"], 100)
+        self.assertEqual(profile["dhcp_leasetime"], "2h")
+        self.assertEqual(profile["pppoe_username"], "Meilya")
+        self.assertEqual(profile["pppoe_password"], "secret")
+        self.assertEqual(profile["pppoe_mtu"], 1480)
+        self.assertEqual(profile["pppoe_dns"], ["192.168.75.1", "192.168.115.2"])
+        self.assertEqual(profile["wifi_ssid"], "TP-Link_C946")
+        self.assertEqual(profile["wifi_encryption"], "psk2")
+        self.assertEqual(profile["wifi_key"], "17703536")
+        self.assertEqual(profile["wifi_channel"], "6")
+        net = inst.generate_network("wan", sample_cfg(), profile)
+        self.assertIn("option username 'Meilya'", net)
+        self.assertIn("option password 'secret'", net)
+        self.assertIn("option ipaddr '192.168.0.1'", net)
+        self.assertIn("list dns '192.168.75.1'", net)
+        dhcp = inst.generate_dhcp(profile)
+        self.assertIn("option start '100'", dhcp)
+        self.assertIn("option limit '100'", dhcp)
+        self.assertIn("option leasetime '2h'", dhcp)
 
     def test_generated_wan_led(self):
         for name, (_, _, _, _, port) in EXPECTED.items():
@@ -135,11 +186,13 @@ class ProfileTests(unittest.TestCase):
 
     def test_config_example_has_no_sensitive_defaults(self):
         data = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
-        for key in ["wan_port", "vlan_wan", "vlan_tr069", "vlan_hotspot"]:
-            self.assertIsNone(data[key])
-        for key in ["hotspot_ssid", "acs_url", "acs_username", "acs_password", "tr069_password", "stock_password"]:
+        self.assertIsNone(data["wan_port"])
+        self.assertEqual(data["vlan_wan"], 101)
+        self.assertEqual(data["vlan_tr069"], 102)
+        self.assertEqual(data["vlan_hotspot"], 300)
+        for key in ["acs_url", "acs_username", "acs_password", "tr069_password", "stock_password"]:
             self.assertEqual(data[key], "")
-        self.assertEqual(data["wifi_ssid"], "Openwrt-Bakung")
+        self.assertEqual(data["hotspot_ssid"], "voucher@bms.id")
 
     def test_save_config_permissions(self):
         with tempfile.TemporaryDirectory() as td:
@@ -183,6 +236,10 @@ class ProfileTests(unittest.TestCase):
             wireless = tar.extractfile("etc/config/wireless").read().decode()
             self.assertIn("option ssid 'Openwrt-Bakung'", wireless)
             self.assertIn("option ssid 'Hotspot-Example'", wireless)
+            firewall = tar.extractfile("etc/config/firewall").read().decode()
+            self.assertIn("option name 'tr069'", firewall)
+            self.assertIn("Allow-BMS-SSH", firewall)
+            self.assertIn("Allow-TR069-ACS", firewall)
             led = tar.extractfile("etc/init.d/wan-led").read().decode()
             self.assertIn("PORT=2", led)
             mode = tar.getmember("usr/sbin/easycwmpd").mode & 0o777
@@ -209,11 +266,15 @@ class ProfileTests(unittest.TestCase):
         with mock.patch.object(inst.getpass, "getpass", return_value="newpass"):
             self.assertEqual(inst.prompt_secret("pw", existing="saved"), "newpass")
 
-    def test_required_prompts_have_no_defaults(self):
+    def test_prompts_with_defaults(self):
         with mock.patch("builtins.input", side_effect=["", "201"]), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(inst.prompt_vlan_required("VLAN WAN"), 201)
-        with mock.patch("builtins.input", side_effect=["", "Hotspot-X"]), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch("builtins.input", return_value=""), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_vlan_required("VLAN WAN", 101), 101)
+        with mock.patch("builtins.input", side_effect=["Hotspot-X"]), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(inst.prompt_hotspot_ssid_required(), "Hotspot-X")
+        with mock.patch("builtins.input", return_value=""), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(inst.prompt_hotspot_ssid_required(), "voucher@bms.id")
         with mock.patch("builtins.input", side_effect=["", "http://acs.example.test:7547"]), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(inst.prompt_acs_url_required(), "http://acs.example.test:7547")
         with mock.patch("builtins.input", side_effect=["201"]), contextlib.redirect_stdout(io.StringIO()):

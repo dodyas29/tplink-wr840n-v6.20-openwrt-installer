@@ -13,23 +13,28 @@ GenieACS. Lisensi GPL-2.0.
   (berguna jika port WAN fisik rusak).
 - Flash otomatis dari web stock TP-Link, backup config stock, backup flash
   OpenWrt (`mtd0`, `mtd5`, info).
-- Konfigurasi lengkap otomatis:
-  - LAN `192.168.1.1/24`, DHCP `100–150`, lease `12h`
-  - VLAN 1 untuk LAN (port tersisa) dan VLAN WAN/TR-069/Hotspot tagged di port
-    WAN terpilih, sesuai input pengguna
-  - Interface `wan` DHCP di VLAN WAN, `tr069` DHCP di VLAN TR-069, `hotspot`
-    bridge di VLAN Hotspot
-  - WiFi LAN `Openwrt-Bakung` dan WiFi hotspot memakai SSID dari input
-    pengguna (keduanya terbuka; atur enkripsi sendiri di LuCI)
+- Konfigurasi lengkap otomatis (mengikuti standar BMS/Tarini):
+  - Kredensial & setting utama **dipertahankan dari firmware stock** (dibaca
+    dari backup `conf.bin`): PPPoE (user/password/MTU/DNS), WiFi utama
+    (SSID/key/enkripsi/channel), LAN IP/netmask, DHCP range/lease.
+  - VLAN standar: VLAN 1 untuk LAN (port tersisa), VLAN `101` WAN/PPPoE, `102`
+    TR-069, `300` Hotspot (tagged di port WAN terpilih; bisa dioverride lewat
+    flag/config).
+  - Interface `wan` PPPoE di VLAN 101, `tr069` DHCP di VLAN 102, `hotspot`
+    bridge di VLAN 300; firewall zone `tr069` & `hotspot` + aturan
+    `Allow-BMS-SSH` dan `Allow-TR069-ACS`; TR-069 memakai `eth0.102`.
+  - WiFi hotspot tambahan SSID `voucher@bms.id` (terbuka) di network `hotspot`.
+  - Hostname mengikuti username PPPoE pelanggan.
   - Firewall zone `lan`, `wan`, `hotspot`, `tr069`
   - Hostname `OpenWrt`, timezone `Asia/Jakarta` (`WIB-7`)
   - LED WAN/LAN mengikuti port terpilih; `orange:wan` kedip 500ms saat link
     down
   - Paket TR-069 + data model + LuCI app + konfigurasi ACS/local
-- Instalasi stock interaktif **mewajibkan input tanpa default** untuk port WAN,
-  VLAN WAN, VLAN TR-069, VLAN Hotspot, SSID hotspot, dan ACS URL.
-- Instalasi stock `--non-interactive` mewajibkan flag eksplisit untuk semua
-  pengaturan tersebut.
+- Instalasi stock interaktif mewajibkan pilihan port WAN dan ACS URL; VLAN
+  memakai default `101/102/300` dan SSID hotspot default `voucher@bms.id`
+  (bisa diubah lewat flag/config).
+- Instalasi stock `--non-interactive` mewajibkan flag eksplisit `--wan-port`
+  dan `--acs-url`; VLAN/hotspot memakai default standar kecuali dioverride.
 - Mode `--openwrt-only` untuk menerapkan ulang konfigurasi/TR-069 ke router
   OpenWrt yang sudah terpasang tanpa flash ulang.
 - Asset firmware dan paket TR-069 dibundel dengan verifikasi SHA256.
@@ -42,6 +47,8 @@ GenieACS. Lisensi GPL-2.0.
 - Interface Ethernet USB/LAN yang terhubung ke port LAN router stock.
 - `iproute2`, `openssh-client`; `NetworkManager` (`nmcli`) atau
   `dhclient`/`udhcpc` untuk renew DHCP otomatis.
+- `python3` dengan `pycryptodome` (`pip install pycryptodome`) untuk dekripsi
+  backup config stock `conf.bin`.
 - Akses root/sudo saat instalasi (`--dry-run` bisa tanpa root).
 - Chrome/Chromium untuk router stock dengan UI baru (login terenkripsi); tool
   menjalankan Chrome headless dan mengambil sesi `JSESSIONID`. Stock UI lama
@@ -97,7 +104,7 @@ Langkah:
 | `lan3` (3) | `6t 1 2 4` | `6t 3t` | `0x08` | `0x16` | port 3 |
 | `lan4` (4) | `6t 1 2 3` | `6t 4t` | `0x10` | `0x0e` | port 4 |
 
-Nomor VLAN WAN/TR-069/Hotspot tidak tetap dan diisi pengguna saat instalasi.
+Default VLAN: WAN/PPPoE `101`, TR-069 `102`, Hotspot `300` (bisa dioverride lewat flag/config).
 
 ## Opsi CLI
 
@@ -115,8 +122,9 @@ sudo ./wr840n-installer --iface enx00e04c3604a0 --backup-dir /path/backup
 ```
 
 - `--wan-port`: `wan`, `lan1`, `lan2`, `lan3`, atau `lan4`.
-- `--vlan-wan`, `--vlan-tr069`, `--vlan-hotspot`: VLAN 2–4094, unik.
-- `--hotspot-ssid`: SSID hotspot wajib.
+- `--vlan-wan`, `--vlan-tr069`, `--vlan-hotspot`: override VLAN 2–4094, unik
+  (default 101/102/300).
+- `--hotspot-ssid`: override SSID hotspot (default `voucher@bms.id`).
 - `--acs-url`: URL ACS wajib (`http://`/`https://`); `--acs-username` dan
   `--acs-password` opsional (bisa lewat config).
 - `--dry-run`: validasi asset + tampilkan konfigurasi yang akan dibuat, tanpa
@@ -124,11 +132,10 @@ sudo ./wr840n-installer --iface enx00e04c3604a0 --backup-dir /path/backup
 - `--openwrt-only`: lewati flash stock; terapkan ulang konfigurasi + TR-069 ke
   router yang sudah OpenWrt `192.168.1.1`. Pengaturan yang sudah tersimpan untuk
   router yang sama boleh dipakai; nilai yang belum ada akan ditanya/diisi.
-- `--non-interactive`: instalasi stock mewajibkan `--wan-port`, `--vlan-wan`,
-  `--vlan-tr069`, `--vlan-hotspot`, `--hotspot-ssid`, dan `--acs-url` secara
-  eksplisit; nilai pengaturan tersimpan tidak dipakai diam-diam. Mode
-  `--openwrt-only` memakai config/flag yang tersedia dan gagal jika ada yang
-  kurang.
+- `--non-interactive`: instalasi stock mewajibkan `--wan-port` dan `--acs-url`
+  secara eksplisit; VLAN/hotspot memakai default standar kecuali dioverride.
+  Mode `--openwrt-only` memakai config/flag yang tersedia dan gagal jika ada
+  yang kurang.
 - `--reconfigure`: tanya ulang pengaturan dan kredensial; pada password tekan
   Enter untuk mempertahankan nilai tersimpan.
 
@@ -140,15 +147,11 @@ otomatis; jika router sudah OpenWrt, gunakan `--openwrt-only`.
 ## Firmware dan Default Publik
 
 Firmware di `assets/firmware/` adalah OpenWrt r14731-b90a4a8e08 yang di-build
-ulang dengan default publik:
-
-- Hostname: `OpenWrt`
-- Timezone: `Asia/Jakarta`
-- SSID LAN: `Openwrt-Bakung`
-
-Tidak ada SSID hotspot, VLAN, URL ACS, atau kredensial yang dibakar di firmware;
-semuanya diisi pengguna saat instalasi. Detail source dan lisensi ada di
-`source/README.md` dan `NOTICE.md`.
+ulang dengan default publik (`Asia/Jakarta`, fallback SSID `Openwrt-Bakung`).
+Saat instalasi, konfigurasi stock dibaca dari `conf.bin` sehingga PPPoE, WiFi
+utama, LAN, dan DHCP pelanggan dipertahankan; VLAN 101/102/300, hotspot
+`voucher@bms.id`, firewall, dan TR-069 `eth0.102` diterapkan otomatis. Detail
+source dan lisensi ada di `source/README.md` dan `NOTICE.md`.
 
 ## Backup
 
