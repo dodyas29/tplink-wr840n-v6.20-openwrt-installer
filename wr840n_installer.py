@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 APP = "wr840n-installer"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 WIFI_SSID = "Openwrt-Bakung"
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
