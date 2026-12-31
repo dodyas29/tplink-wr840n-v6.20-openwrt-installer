@@ -2016,7 +2016,19 @@ def load_stock_asset():
     data = path.read_bytes()
     if expected and len(data) != int(manifest.get("image_size") or len(data)):
         raise InstallerError("Ukuran firmware stock tidak cocok dengan manifest.")
-    return {"path": path, "data": data, "sha256": digest, "size": len(data), "manifest": manifest}
+    payload_name = manifest.get("payload_name") or "wr840n-v6.2-stock-payload-eu-0.9.1-4.16.bin"
+    payload_path = STOCK_FIRMWARE_DIR / payload_name
+    if not payload_path.is_file():
+        raise InstallerError(f"Payload firmware stock tidak ditemukan: {payload_path}")
+    payload = payload_path.read_bytes()
+    payload_sha = sha256_file(payload_path)
+    if manifest.get("payload_sha256") and payload_sha != manifest["payload_sha256"]:
+        raise InstallerError("SHA256 payload firmware stock tidak cocok dengan manifest.")
+    return {
+        "path": path, "data": data, "sha256": digest, "size": len(data),
+        "payload_path": payload_path, "payload": payload, "payload_sha256": payload_sha, "payload_size": len(payload),
+        "manifest": manifest,
+    }
 
 
 def detect_openwrt_host(iface=None):
@@ -2069,8 +2081,8 @@ def run_restore_stock(args, cfg):
             mtd[m.group(3)] = int(m.group(2), 16)
     if "firmware" not in mtd:
         raise InstallerError("Partisi mtd 'firmware' tidak ditemukan.")
-    if asset["size"] > mtd["firmware"]:
-        raise InstallerError(f"Firmware stock ({asset['size']}) lebih besar dari partisi firmware ({mtd['firmware']}).")
+    if asset["payload_size"] > mtd["firmware"]:
+        raise InstallerError(f"Payload firmware stock ({asset['payload_size']}) lebih besar dari partisi firmware ({mtd['firmware']}).")
     if "boot" not in mtd or "factory" not in mtd:
         raise InstallerError("Layout mtd tidak dikenali (boot/factory tidak ditemukan).")
     base = Path(args.backup_dir).expanduser() if args.backup_dir else DEFAULT_BACKUP_BASE
@@ -2087,13 +2099,13 @@ def run_restore_stock(args, cfg):
         (backup_dir / "openwrt-config.tar.gz").write_bytes(r.stdout)
     except Exception as e:
         log(f"[!] Backup sysupgrade dilewati: {e}")
-    log(f"[*] Upload firmware stock {asset['path'].name} ({asset['size']} byte) ...")
-    ssh_cmd("cat > /tmp/stock-fw.bin", input_data=asset["data"], timeout=120)
-    sha = ssh_text("sha256sum /tmp/stock-fw.bin | cut -d' ' -f1", timeout=15).strip()
-    if sha.lower() != asset["sha256"]:
-        raise InstallerError("Verifikasi SHA-256 firmware stock di router gagal.")
-    log("[*] Menulis firmware stock ke partisi mtd1 'firmware' ...")
-    out = ssh_text("mtd write /tmp/stock-fw.bin firmware; echo MTD_RC=$?", timeout=90)
+    log(f"[*] Upload payload firmware stock {asset['payload_path'].name} ({asset['payload_size']} byte) ...")
+    ssh_cmd("cat > /tmp/stock-payload.bin", input_data=asset["payload"], timeout=120)
+    sha = ssh_text("sha256sum /tmp/stock-payload.bin | cut -d' ' -f1", timeout=15).strip()
+    if sha.lower() != asset["payload_sha256"]:
+        raise InstallerError("Verifikasi SHA-256 payload firmware stock di router gagal.")
+    log("[*] Menulis payload firmware stock ke partisi mtd1 'firmware' (offset flash 0x10000) ...")
+    out = ssh_text("mtd write /tmp/stock-payload.bin firmware; echo MTD_RC=$?", timeout=90)
     if "MTD_RC=0" not in out:
         raise InstallerError("mtd write gagal: " + out[-200:])
     log("[*] mtd write sukses; router reboot ke firmware stock TP-Link ...")
