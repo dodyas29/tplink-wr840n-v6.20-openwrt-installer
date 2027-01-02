@@ -5,6 +5,18 @@ Semua perubahan penting pada proyek ini dicatat di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan
 versi mengikuti [Semantic Versioning](https://semver.org/).
 
+## [1.2.2] - 2027-01-02
+
+### Fixed
+
+- Konfigurasi PPPoE tidak lagi memakai `option mtu` pada interface WAN (yang
+  ikut menurunkan MTU Ethernet `eth0.101` ke 1480 dan `pppoe-wan` ke 1472).
+  MTU PPPoE diatur lewat `option pppd_options 'mtu 1480 mru 1480'` sehingga
+  `eth0.101` tetap 1500.
+- DNS WAN tidak lagi menyalin custom DNS dari firmware stock. Konfigurasi
+  memakai `option peerdns '1'` dan tanpa `list dns`, sehingga DNS mengikuti
+  server PPPoE.
+
 ## [1.2.1] - 2027-01-01
 
 ### Fixed

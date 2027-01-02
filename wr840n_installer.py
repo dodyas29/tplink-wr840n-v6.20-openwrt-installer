@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 APP = "wr840n-installer"
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 WIFI_SSID = "Openwrt-Bakung"
 HOTSPOT_SSID = "voucher@bms.id"
 DEFAULT_VLAN_WAN = 101
@@ -572,9 +572,10 @@ def generate_network(port_name, cfg, profile=None):
         "mtu": int(profile.get("pppoe_mtu") or 1480),
         "dns": [d for d in (profile.get("pppoe_dns") or []) if valid_ipv4(d)],
     }
-    wan_extra = f"\toption peerdns {uci_quote('0' if pppoe['dns'] else '1')}\n"
-    for dns in pppoe["dns"]:
-        wan_extra += f"\tlist dns {uci_quote(dns)}\n"
+    # DNS WAN mengikuti PPPoE server; jangan menyalin custom DNS dari stock.
+    wan_extra = "\toption peerdns '1'\n"
+    pppd_options = f"mtu {pppoe['mtu']} mru {pppoe['mtu']}"
+    wan_extra += f"\toption pppd_options {uci_quote(pppd_options)}\n"
     return f"""config interface 'loopback'
 \toption ifname 'lo'
 \toption proto 'static'
@@ -593,7 +594,6 @@ config interface 'wan'
 \toption proto 'pppoe'
 \toption username {uci_quote(pppoe['username'])}
 \toption password {uci_quote(pppoe['password'])}
-\toption mtu {uci_quote(str(pppoe['mtu']))}
 \toption ipv6 '0'
 {wan_extra}\toption ifname 'eth0.{vw}'
 
