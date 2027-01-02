@@ -13,7 +13,7 @@ GenieACS. Lisensi GPL-2.0.
   (berguna jika port WAN fisik rusak).
 - Flash otomatis dari web stock TP-Link, backup config stock, backup flash
   OpenWrt (`mtd0`, `mtd5`, info).
-- Konfigurasi lengkap otomatis (mengikuti standar BMS/Tarini):
+- Konfigurasi lengkap otomatis (mengikuti standar):
   - Kredensial & setting utama **dipertahankan dari firmware stock** (dibaca
     dari backup `conf.bin`): PPPoE (user/password/MTU/DNS), WiFi utama
     (SSID/key/enkripsi/channel), LAN IP/netmask, DHCP range/lease.
@@ -31,7 +31,7 @@ GenieACS. Lisensi GPL-2.0.
     down
   - Paket TR-069 + data model + LuCI app + konfigurasi ACS/local
 - Instalasi stock interaktif mewajibkan pilihan port WAN dan ACS URL; VLAN
-  memakai default `101/102/300` dan SSID hotspot default `voucher@bms.id`
+  memakai default `101/102/300`
   (bisa diubah lewat flag/config).
 - Instalasi stock `--non-interactive` mewajibkan flag eksplisit `--wan-port`
   dan `--acs-url`; VLAN/hotspot memakai default standar kecuali dioverride.
@@ -66,7 +66,7 @@ sudo ./wr840n-installer
 ```
 
 Langkah:
-1. Hubungkan kabel Ethernet PC ke **port LAN** router stock, nyalakan router,
+1. Hubungkan kabel Ethernet PC ke **port LAN** router TP-Link, nyalakan router,
    tunggu PC mendapat IP `192.168.0.x`.
 2. Jalankan `sudo ./wr840n-installer`.
 3. Instalasi stock interaktif selalu menampilkan pilihan port WAN:
